@@ -49,6 +49,8 @@ private:
 	void Handle_DebugKeys();			// debug view / bloom / tonemap / forward-deferred keys
 	void Render_Scene_Forward();		// old path: everything lit while drawing, into the HDR RT
 	void Render_Scene_Deferred();		// G-Buffer pass -> lighting pass -> sky + transparent forward, into the HDR RT
+	void Render_GBufferThumbnails();	// H key: small G-Buffer views at the top left of the back buffer
+	void Update_StatusConsole();		// console window: render path, point lights, bloom, tonemap, debug view
 
 private:
 	//Todo : 나중에 PSO, RootSignature, FrameResource 등등 렌더링에 필요한 것들을 모두 모아놓고 Render()함수 안에서 처리하도록 만든다.

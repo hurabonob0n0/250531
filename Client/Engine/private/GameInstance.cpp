@@ -85,6 +85,8 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		static const D3D_SHADER_MACRO lightVolumeDefines[] = { { "POINT_LIGHT_VOLUME", "1" }, { nullptr, nullptr } };
 		m_ShaderMgr->AddShader("DeferredPointLightVS", CShader::ST_VS, L"../bin/Shaders1/DeferredLighting.hlsl", lightVolumeDefines);
 		m_ShaderMgr->AddShader("DeferredPointLightPS", CShader::ST_PS, L"../bin/Shaders1/DeferredLighting.hlsl", lightVolumeDefines);
+		static const D3D_SHADER_MACRO thumbnailDefines[] = { { "GBUFFER_THUMBNAIL", "1" }, { nullptr, nullptr } };
+		m_ShaderMgr->AddShader("GBufferThumbnailPS", CShader::ST_PS, L"../bin/Shaders1/DeferredLighting.hlsl", thumbnailDefines);
 	}
 
 	//PSOMgr
@@ -257,6 +259,16 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		SetNoDepthStencil()->
 		set_Cull_None()->
 		set_Blend_Additive()->
+		Create_PSO());
+
+	// G-Buffer 썸네일 (H 키): 백버퍼 왼쪽 위에 G-Buffer 를 작게 그린다. 백버퍼 포맷(기본 R8G8B8A8_UNORM), 깊이 버퍼 안 묶음
+	m_PSOMgr->AddPSO("GBufferThumbnailPSO", CPSO::Create()->
+		SetNoInputLayout()->
+		SetVS(m_ShaderMgr->GetShaderObj("DeferredLightingVS"))->
+		SetPS(m_ShaderMgr->GetShaderObj("GBufferThumbnailPS"))->
+		SetRS(m_RootSignatureMgr->Get("DeferredLightingRS"))->
+		SetNoDepthStencil()->
+		set_Cull_None()->
 		Create_PSO());
 
 	//Renderer

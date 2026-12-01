@@ -150,6 +150,40 @@ VertexOut VS(uint vid : SV_VertexID)
     return vout;
 }
 
+#if defined(GBUFFER_THUMBNAIL)
+//=============================================================================
+// G-Buffer 썸네일 (H 키). 백버퍼(sRGB 로 보여 줄 값)에 바로 그린다. 뷰포트가 작아서 uv 로 축소해 읽는다
+// gDebugMode = 썸네일 번호: 0 알베도, 1 노멀, 2 광택, 3 발광, 4 깊이
+//=============================================================================
+float4 PS(VertexOut pin) : SV_Target
+{
+    float2 uv = pin.TexC;
+
+    // 테두리 1픽셀 (fwidth = 이웃 픽셀과의 uv 차이 → uv 를 픽셀 단위로 바꿔 가장자리까지 거리를 잰다)
+    float2 edgeDist = min(uv, 1.0f - uv) / fwidth(uv);
+    if (min(edgeDist.x, edgeDist.y) < 1.5f)
+        return float4(1.0f, 1.0f, 1.0f, 1.0f);
+
+    float depth = gDepthMap.SampleLevel(gsamPointClamp, uv, 0).r;
+
+    if (gDebugMode == 4)
+    {
+        float4 posV = mul(float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, depth, 1.0f), gInvProj);
+        return float4(saturate((posV.z / posV.w) / 1000.0f).xxx, 1.0f);
+    }
+
+    if (depth >= 1.0f)
+        return float4(0.12f, 0.12f, 0.16f, 1.0f);      // 하늘: G-Buffer 를 안 채운 곳
+
+    float4 albedoTex = gGBufferAlbedo.SampleLevel(gsamLinearClamp, uv, 0);
+    if (gDebugMode == 0) return float4(LinearToSRGB(albedoTex.rgb), 1.0f);                                   // 색: sRGB 로 감아서
+    if (gDebugMode == 1) return float4(gGBufferNormal.SampleLevel(gsamLinearClamp, uv, 0).xyz * 0.5f + 0.5f, 1.0f);  // 데이터: 그대로
+    if (gDebugMode == 2) return float4(albedoTex.aaa, 1.0f);
+    return float4(LinearToSRGB(abs(gGBufferEmissive.SampleLevel(gsamLinearClamp, uv, 0).rgb)), 1.0f);
+}
+
+#else
+
 float4 PS(VertexOut pin) : SV_Target
 {
     // SV_POSITION 의 xy 는 픽셀 중심 좌표 (0.5, 1.5, ...). Load 는 정수 좌표로 필터링 없이 정확히 그 텍셀을 읽는다
@@ -226,5 +260,7 @@ float4 PS(VertexOut pin) : SV_Target
     litColor.rgb += emissive;
     return float4(litColor.rgb, 1.0f);
 }
+
+#endif // GBUFFER_THUMBNAIL
 
 #endif

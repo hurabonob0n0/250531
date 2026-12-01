@@ -60,7 +60,9 @@ public: //For
 	void LogOutputDisplayModes(IDXGIOutput* output, DXGI_FORMAT format);
 
 public: //For Draw
-	void Set_BackBuffer_and_DSV();
+	// clearDepth = false: 깊이를 지우지 않는다. Deferred 의 G-Buffer 썸네일이 백버퍼 패스에서 이번 프레임 깊이를 읽기 때문
+	// (백버퍼 패스의 합성/복사/UI PSO 는 모두 깊이 테스트를 안 해서 지울 필요가 원래 없다)
+	void Set_BackBuffer_and_DSV(bool clearDepth = true);
 	void Present();
 
 private:

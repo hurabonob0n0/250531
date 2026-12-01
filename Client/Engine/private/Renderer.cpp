@@ -28,6 +28,10 @@ const wchar_t* CRenderer::Get_RenderPathName()
     return RenderPathNames[RenderPath];
 }
 
+// G-Buffer 썸네일 (H 키). Deferred 경로에서만 그린다 (Forward 는 G-Buffer 를 안 채운다)
+static bool  ShowGBufferThumbnails = true;
+static const int GBUFFER_THUMBNAIL_COUNT = 5;   // 알베도, 노멀, 광택, 발광, 깊이
+
 // 이번 프레임 점광원 개수 (Render() 시작에서 CLightMgr 가 FrameResource 버퍼에 올린 수)
 static UINT  PointLightCount = 0;
 
@@ -158,6 +162,7 @@ void CRenderer::Render()
     //m_GameInstance->Set_BackBuffer_and_DSV();
 
     Handle_DebugKeys();
+    Update_StatusConsole();
     m_GameInstance->Set_DescriptorHeap();
 
     // 0) 점광원을 이번 프레임 FrameResource 버퍼에 올린다 (Forward 는 DefaultRS slot 9, Deferred 는 라이팅 RS slot 7 로 같은 버퍼를 읽는다)
@@ -225,7 +230,8 @@ void CRenderer::Render()
 
     // 3) 백버퍼로 전환 (PRESENT → RENDER_TARGET, 클리어, 백버퍼 + 메인 DSV 바인딩)
     //    복사 패스가 화면 전체를 덮으므로 백버퍼 클리어는 사실상 필요 없지만 기존 함수를 그대로 쓴다
-    m_GameInstance->Set_BackBuffer_and_DSV();
+    //    깊이는 지우지 않는다: G-Buffer 썸네일이 이번 프레임 깊이를 읽는다 (이 뒤 패스는 전부 깊이 테스트를 안 한다)
+    m_GameInstance->Set_BackBuffer_and_DSV(false);
 
     // 4) 최종 합성: HDR + Bloom → 노출 → 톤매핑 → 백버퍼 (R8G8B8A8_UNORM, 0~1)
     //    HDR(R16G16B16A16_FLOAT)과 백버퍼는 포맷이 달라 CopyResource 를 못 쓴다 → 셰이더로 그린다
@@ -249,6 +255,10 @@ void CRenderer::Render()
     }
     m_CommandList->DrawInstanced(3, 1, 0, 0);
     EndGpuEvent(m_CommandList);
+
+    // 4-1) G-Buffer 썸네일 (H 키, Deferred 경로만)
+    if (ShowGBufferThumbnails && RenderPath != RP_FORWARD)
+        Render_GBufferThumbnails();
 
     // 5) UI 는 톤매핑 영향을 받지 않게 백버퍼에 직접 그린다
     //    루트시그니처를 바꾸면 이전 바인딩이 전부 무효가 되므로 DefaultRS 를 다시 바인딩한다
@@ -291,6 +301,10 @@ void CRenderer::Handle_DebugKeys()
         OutputDebugStringW(msg);
     }
     const bool UseDeferred = (RenderPath != RP_FORWARD);
+
+    // H : G-Buffer 썸네일 켜기/끄기
+    if (m_GameInstance->Key_Down('H'))
+        ShowGBufferThumbnails = !ShowGBufferThumbnails;
 
     // 오른쪽 화살표 : 디버그 보기 순환
     //   Forward  0 조명, 1 노멀, 2 그림자
@@ -478,6 +492,136 @@ void CRenderer::Render_Scene_Deferred()
         for (auto& pGameObject : m_vRenderObjects[RG_BULLETPATH])
             Safe_Release(pGameObject);
         m_vRenderObjects[RG_BULLETPATH].clear();
+    }
+}
+
+// G-Buffer 썸네일: 백버퍼 왼쪽 위에 알베도 | 노멀 | 광택 | 발광 | 깊이 를 화면 1/8 크기로 차례대로
+// 썸네일마다 뷰포트를 바꿔 풀스크린 삼각형을 그린다 → 같은 셰이더가 뷰포트 크기에 맞춰 줄어든 G-Buffer 를 그린다
+void CRenderer::Render_GBufferThumbnails()
+{
+    CScopedGpuEvent gpuEvent(m_CommandList, L"G-Buffer Thumbnails");
+
+    ID3D12Resource* pDepth = m_GameInstance->Get_DepthStencilBuffer();
+    D3D12_CPU_DESCRIPTOR_HANDLE backBuffer = m_GameInstance->CurrentBackBufferView();
+    D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_GameInstance->DepthStencilView();
+
+    // 깊이를 SRV 로 읽어야 해서 DSV 를 잠깐 풀고 상태를 바꾼다 (G-Buffer 4장은 라이팅 패스 뒤 PIXEL_SHADER_RESOURCE 그대로)
+    m_CommandList->OMSetRenderTargets(1, &backBuffer, TRUE, nullptr);
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
+        D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferThumbnailPSO"));
+    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("DeferredLightingRS"));
+    m_CommandList->SetGraphicsRootDescriptorTable(0, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_GBUFFER0));
+    m_GameInstance->Set_CurrentFramePBMats(0);      // PassCB (깊이 보기에 gInvProj 를 쓴다)
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+    const float screenW = static_cast<float>(m_GameInstance->Get_ClientWidth());
+    const float screenH = static_cast<float>(m_GameInstance->Get_ClientHeight());
+    const float thumbW = screenW / 8.f;
+    const float thumbH = screenH / 8.f;
+    const float margin = 8.f;
+
+    for (int i = 0; i < GBUFFER_THUMBNAIL_COUNT; ++i)
+    {
+        D3D12_VIEWPORT viewport = { margin + i * (thumbW + margin), margin, thumbW, thumbH, 0.f, 1.f };
+        D3D12_RECT scissor = { static_cast<LONG>(viewport.TopLeftX), static_cast<LONG>(viewport.TopLeftY),
+                               static_cast<LONG>(viewport.TopLeftX + thumbW), static_cast<LONG>(viewport.TopLeftY + thumbH) };
+        m_CommandList->RSSetViewports(1, &viewport);
+        m_CommandList->RSSetScissorRects(1, &scissor);
+        m_CommandList->SetGraphicsRoot32BitConstant(5, i, 0);     // b2 = 몇 번째 G-Buffer 를 보여 줄지
+        m_CommandList->DrawInstanced(3, 1, 0, 0);
+    }
+
+    // 원래대로: 깊이 DEPTH_WRITE, 백버퍼 + DSV, 화면 전체 뷰포트 (UI 가 이어서 그린다)
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE));
+    m_CommandList->OMSetRenderTargets(1, &backBuffer, TRUE, &dsv);
+    m_GameInstance->Set_ViewPort_and_ScissorRect();
+}
+
+// 상태 콘솔: 처음 부를 때 콘솔 창을 만들고, 0.25초마다 맨 위부터 다시 쓴다
+// 창 제목은 1초마다라 느리고 길이도 모자라서 따로 둔다. OutputDebugString 로그는 그대로 남긴다
+void CRenderer::Update_StatusConsole()
+{
+    static LARGE_INTEGER freq = {};
+    static LARGE_INTEGER lastPrint = {};
+    static int frameCount = 0;
+    static HANDLE hConsole = nullptr;
+
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+
+    if (freq.QuadPart == 0)
+    {
+        QueryPerformanceFrequency(&freq);
+        lastPrint = now;
+
+        HWND prevForeground = GetForegroundWindow();
+        if (GetConsoleWindow() == nullptr)
+            AllocConsole();
+        SetConsoleTitleW(L"Tank Renderer Status");
+        // 콘솔 창의 X 를 누르면 게임 프로세스까지 같이 종료되므로 닫기 버튼을 없앤다
+        if (HWND hConsoleWnd = GetConsoleWindow())
+        {
+            if (HMENU hMenu = GetSystemMenu(hConsoleWnd, FALSE))
+                DeleteMenu(hMenu, SC_CLOSE, MF_BYCOMMAND);
+        }
+        if (prevForeground)
+            SetForegroundWindow(prevForeground);   // 콘솔이 포커스를 가져가지 않게 게임 창으로 되돌린다
+
+        hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+        CONSOLE_CURSOR_INFO cursorInfo = { 1, FALSE };
+        SetConsoleCursorInfo(hConsole, &cursorInfo);
+    }
+
+    ++frameCount;
+    const double elapsed = static_cast<double>(now.QuadPart - lastPrint.QuadPart) / static_cast<double>(freq.QuadPart);
+    if (elapsed < 0.25 || hConsole == nullptr || hConsole == INVALID_HANDLE_VALUE)
+        return;
+
+    const double msPerFrame = elapsed * 1000.0 / frameCount;
+    frameCount = 0;
+    lastPrint = now;
+
+    static const wchar_t* pathNames[RP_END] = { L"Forward", L"Deferred (풀스크린 루프: 모든 픽셀이 모든 점광원)", L"Deferred (조명 영역: 점광원마다 화면 사각형)" };
+    static const wchar_t* debugNames[7] = { L"0 조명 결과", L"1 노멀", L"2 그림자", L"3 알베도", L"4 광택", L"5 발광", L"6 깊이" };
+    static const wchar_t* bloomViewNames[3] = { L"최종 화면", L"bright pass 결과", L"블러 결과" };
+    static const wchar_t* tonemapNames[3] = { L"없음 (saturate)", L"Reinhard", L"ACES" };
+
+    const UINT totalLights = m_GameInstance->Get_PointLightCount();
+    const UINT testLights = m_GameInstance->Get_PointLightGroupCount(1);
+
+    // Bloom 강도: 0.1 단위 한 칸 = '#', 최대 20칸
+    int bloomSteps = static_cast<int>(BloomIntensity * 10.f + 0.5f);
+    std::wstring bloomBar;
+    for (int i = 0; i < 20; ++i)
+        bloomBar += (i < bloomSteps) ? L'#' : L'-';
+
+    wchar_t lines[12][160];
+    int n = 0;
+    swprintf_s(lines[n++], L" 탱크 렌더러 상태 (0.25초마다 갱신)");
+    swprintf_s(lines[n++], L" ------------------------------------------------------------------");
+    swprintf_s(lines[n++], L" 렌더 경로       [L]          : %s", pathNames[RenderPath]);
+    swprintf_s(lines[n++], L" 점광원          [P]          : %u개  (테스트 %u + 발사/폭발 %u)", totalLights, testLights, totalLights - testLights);
+    swprintf_s(lines[n++], L" Bloom 강도      [PgUp/PgDn]  : %.1f  [%s] %s", BloomIntensity, bloomBar.c_str(), BloomIntensity <= 0.f ? L"(꺼짐)" : L"");
+    swprintf_s(lines[n++], L" Bloom 임계값    [위/아래]    : %.2f", BloomThreshold);
+    swprintf_s(lines[n++], L" 톤매핑          [N]          : %s", tonemapNames[TonemapMode]);
+    swprintf_s(lines[n++], L" 화면 보기       [오른쪽]     : %s", debugNames[DebugMode]);
+    swprintf_s(lines[n++], L" Bloom 보기      [B]          : %s", bloomViewNames[BloomDebugView]);
+    swprintf_s(lines[n++], L" G-Buffer 썸네일 [H]          : %s", ShowGBufferThumbnails ? (RenderPath != RP_FORWARD ? L"켬 (알베도 | 노멀 | 광택 | 발광 | 깊이)" : L"켬 (Forward 에서는 안 보임)") : L"끔");
+    swprintf_s(lines[n++], L" 프레임                       : %.2f ms  (%.0f fps, CPU+GPU 합. 경로별 GPU 시간은 PIX 로)", msPerFrame, 1000.0 / msPerFrame);
+
+    COORD origin = { 0, 0 };
+    SetConsoleCursorPosition(hConsole, origin);
+    for (int i = 0; i < n; ++i)
+    {
+        // 이전 줄이 더 길었을 때 남는 글자를 지우도록 뒤를 공백으로 채운다 (한글은 2칸이라 넉넉하게)
+        std::wstring line = lines[i];
+        line.append(110 > line.size() ? 110 - line.size() : 0, L' ');
+        line += L'\n';
+        DWORD written = 0;
+        WriteConsoleW(hConsole, line.c_str(), static_cast<DWORD>(line.size()), &written, nullptr);
     }
 }
 

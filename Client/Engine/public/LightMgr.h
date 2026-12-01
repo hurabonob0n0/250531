@@ -37,6 +37,7 @@ public:
 	UINT Get_Count() const { return static_cast<UINT>(m_PointLights.size()); }
 	void Clear() { m_PointLights.clear(); }
 	void Remove_Group(int group);
+	UINT Get_GroupCount(int group) const;
 
 private:
 	struct ACTIVE_LIGHT

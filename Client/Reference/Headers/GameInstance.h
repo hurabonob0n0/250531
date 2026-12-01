@@ -37,7 +37,8 @@ public:		//For_GraphicDev
 	ID3D12CommandQueue* Get_CommandQueue() { return m_Graphic_Dev->Get_CommandQueue(); }
 	void Execute_CommandList() { m_Graphic_Dev->Execute_CommandList(); }
 	UINT Get_CBVUAVSRVHeapSize() { return m_Graphic_Dev->Get_CBVUAVSRVHeapSize(); }
-	void Set_BackBuffer_and_DSV() { m_Graphic_Dev->Set_BackBuffer_and_DSV(); }
+	void Set_BackBuffer_and_DSV(bool clearDepth = true) { m_Graphic_Dev->Set_BackBuffer_and_DSV(clearDepth); }
+	D3D12_CPU_DESCRIPTOR_HANDLE CurrentBackBufferView() const { return m_Graphic_Dev->CurrentBackBufferView(); }
 	void Present() { m_Graphic_Dev->Present(); }
 	void OnResize() { m_Graphic_Dev->OnResize(); }
 	D3D12_CPU_DESCRIPTOR_HANDLE DepthStencilView() const { return m_Graphic_Dev->DepthStencilView(); }
@@ -123,6 +124,7 @@ public: //For LightMgr (dynamic point lights: muzzle flash, explosion ...)
 	void Add_PointLight(const CLightMgr::POINTLIGHT_DESC& desc) { m_LightMgr->Add_PointLight(desc); }
 	UINT Get_PointLightCount() const { return m_LightMgr->Get_Count(); }
 	void Remove_PointLightGroup(int group) { m_LightMgr->Remove_Group(group); }
+	UINT Get_PointLightGroupCount(int group) const { return m_LightMgr->Get_GroupCount(group); }
 	const wchar_t* Get_RenderPathName() const { return CRenderer::Get_RenderPathName(); }
 
 public: //For PSOMgr

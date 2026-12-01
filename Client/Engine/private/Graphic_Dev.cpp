@@ -398,7 +398,7 @@ void CGraphic_Dev::LogOutputDisplayModes(IDXGIOutput* output, DXGI_FORMAT format
     }
 }
 
-void CGraphic_Dev::Set_BackBuffer_and_DSV()
+void CGraphic_Dev::Set_BackBuffer_and_DSV(bool clearDepth)
 {
     // 리소스의 상태를 렌더링을 할 수 있도록 변경합니다.
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(CurrentBackBuffer(),
@@ -411,7 +411,8 @@ void CGraphic_Dev::Set_BackBuffer_and_DSV()
 
     // 백 버퍼와 뎁스 버퍼를 클리어 합니다.
     m_CommandList->ClearRenderTargetView(CurrentBackBufferView(), Colors::LightSteelBlue, 0, nullptr);
-    m_CommandList->ClearDepthStencilView(DepthStencilView(), D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
+    if (clearDepth)
+        m_CommandList->ClearDepthStencilView(DepthStencilView(), D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
 
     // 어디에 렌더링을 할지 설정합니다.
     m_CommandList->OMSetRenderTargets(1, &CurrentBackBufferView(), true, &DepthStencilView());
