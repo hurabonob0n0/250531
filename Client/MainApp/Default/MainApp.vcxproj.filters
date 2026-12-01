@@ -121,6 +121,9 @@
     <Filter Include="01.DefaultObj\UI\UIDamaged">
       <UniqueIdentifier>{deb6b792-eb55-4848-8bee-54d323bffa14}</UniqueIdentifier>
     </Filter>
+    <Filter Include="01.DefaultObj\Character">
+      <UniqueIdentifier>{c4e9a3b2-7d15-4f8e-b6a0-2e9d1c5f8a47}</UniqueIdentifier>
+    </Filter>
     <Filter Include="01.DefaultObj\Drone">
       <UniqueIdentifier>{13d53018-77b1-4a38-8ed9-882fdd59e133}</UniqueIdentifier>
     </Filter>
@@ -282,6 +285,9 @@
     <ClInclude Include="..\public\UIDamaged.h">
       <Filter>01.DefaultObj\UI\UIDamaged</Filter>
     </ClInclude>
+    <ClInclude Include="..\public\Character.h">
+      <Filter>01.DefaultObj\Character</Filter>
+    </ClInclude>
     <ClInclude Include="..\public\Drone.h">
       <Filter>01.DefaultObj\Drone</Filter>
     </ClInclude>
@@ -433,6 +439,9 @@
     </ClCompile>
     <ClCompile Include="..\private\UIKill.cpp">
       <Filter>01.DefaultObj\UI\UIDamaged</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Character.cpp">
+      <Filter>01.DefaultObj\Character</Filter>
     </ClCompile>
     <ClCompile Include="..\private\Drone.cpp">
       <Filter>01.DefaultObj\Drone</Filter>

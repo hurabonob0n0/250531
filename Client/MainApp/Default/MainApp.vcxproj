@@ -178,6 +178,7 @@
     <ClInclude Include="..\public\DefaultObj.h" />
     <ClInclude Include="..\public\Define.h" />
     <ClInclude Include="..\public\Drone.h" />
+    <ClInclude Include="..\public\Character.h" />
     <ClInclude Include="..\public\Effect.h" />
     <ClInclude Include="..\public\FMOD_Manager.h" />
     <ClInclude Include="..\public\GameLobby.h" />
@@ -258,6 +259,7 @@
     </ClCompile>
     <ClCompile Include="..\private\DefaultObj.cpp" />
     <ClCompile Include="..\private\Drone.cpp" />
+    <ClCompile Include="..\private\Character.cpp" />
     <ClCompile Include="..\private\Effect.cpp" />
     <ClCompile Include="..\private\FMOD_Manager.cpp" />
     <ClCompile Include="..\private\GameLobby.cpp" />

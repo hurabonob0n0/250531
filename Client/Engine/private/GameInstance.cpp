@@ -88,6 +88,13 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		static const D3D_SHADER_MACRO thumbnailDefines[] = { { "GBUFFER_THUMBNAIL", "1" }, { nullptr, nullptr } };
 		m_ShaderMgr->AddShader("GBufferThumbnailPS", CShader::ST_PS, L"../bin/Shaders1/DeferredLighting.hlsl", thumbnailDefines);
 	}
+	// 스키닝 (3주차): 정점 셰이더만 SKINNED 로 따로 컴파일한다 (뼈 인덱스/가중치 입력 + 팔레트 가중합)
+	// 픽셀 셰이더는 VS 출력 구조가 같아서 DefaultPS / GBufferPS / ShadowPS 를 그대로 쓴다
+	{
+		static const D3D_SHADER_MACRO skinnedDefines[] = { { "SKINNED", "1" }, { nullptr, nullptr } };
+		m_ShaderMgr->AddShader("SkinnedVS", CShader::ST_VS, L"../bin/Shaders1/Default.hlsl", skinnedDefines);
+		m_ShaderMgr->AddShader("ShadowSkinnedVS", CShader::ST_VS, L"../bin/Shaders1/Shadows.hlsl", skinnedDefines);
+	}
 
 	//PSOMgr
 	// 렌더타겟 포맷 기준으로 PSO 를 두 묶음으로 나눈다 (PSO 의 RTVFormats 는 실제 바인딩한 RT 포맷과 같아야 한다)
@@ -270,6 +277,39 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		SetNoDepthStencil()->
 		set_Cull_None()->
 		Create_PSO());
+
+	// 스키닝 PSO 3개 (3주차). 입력 레이아웃만 VTXANIMMESH 로 다르고 나머지는 짝이 되는 일반 PSO 와 같다
+	//   SkinnedPSO        : Forward 경로 (DefaultPSO 짝)
+	//   GBufferSkinnedPSO : Deferred 기하 패스 (GBufferPSO 짝)
+	//   ShadowSkinnedPSO  : 그림자 패스 (ShadowPSO 짝). 그림자도 움직이는 포즈로 찍혀야 하니까
+	{
+		const DXGI_FORMAT gbufferFormats[GBUFFER_COUNT] = {
+			GBUFFER_FORMAT_ALBEDO, GBUFFER_FORMAT_NORMAL, GBUFFER_FORMAT_MATERIAL, GBUFFER_FORMAT_EMISSIVE };
+
+		m_PSOMgr->AddPSO("SkinnedPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_ANIM_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("SkinnedVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("DefaultPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			SetRTVFormat(HDR_FORMAT)->
+			Create_PSO());
+
+		m_PSOMgr->AddPSO("GBufferSkinnedPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_ANIM_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("SkinnedVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("GBufferPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			SetRTVFormats(GBUFFER_COUNT, gbufferFormats)->
+			Create_PSO());
+
+		m_PSOMgr->AddPSO("ShadowSkinnedPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_ANIM_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("ShadowSkinnedVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("ShadowPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			setForShadow()->
+			Create_PSO());
+	}
 
 	//Renderer
 	m_MainRenderer = CRenderer::Create(Get_Device(),Get_CommandList(),this);

@@ -47,6 +47,16 @@ public:
         memcpy(&m_MappedData[elementIndex * m_ElementByteSize], &data, sizeof(T));
     }
 
+    // Copy several elements at once (StructuredBuffer: one memcpy when there is no 256-byte padding)
+    void CopyRange(int firstIndex, const T* data, UINT count)
+    {
+        if (m_ElementByteSize == sizeof(T))
+            memcpy(&m_MappedData[firstIndex * m_ElementByteSize], data, sizeof(T) * count);
+        else
+            for (UINT i = 0; i < count; ++i)
+                CopyData(firstIndex + int(i), data[i]);
+    }
+
 private:
     ID3D12Resource* m_UploadBuffer = nullptr;
     BYTE* m_MappedData = nullptr;

@@ -18,6 +18,8 @@ void CFrameResource::Initialize(ID3D12Device* device)
     m_InstanceCB = CUploadBuffer<InstanceData>::Create(device, 1000, false);
     // StructuredBuffer (not a constant buffer): no 256-byte alignment, element stride = sizeof(Light) = 48
     m_PointLightBuffer = CUploadBuffer<Light>::Create(device, MAX_POINT_LIGHTS, false);
+    // StructuredBuffer of bone matrices (no 256-byte alignment, stride 64)
+    m_BonePaletteBuffer = CUploadBuffer<_float4x4>::Create(device, MAX_SKIN_MATRICES, false);
 }
 
 void CFrameResource::Set_PassConstants(_uint index)
@@ -57,5 +59,21 @@ void CFrameResource::Free()
     Safe_Release(m_MaterialCB);
     Safe_Release(m_InstanceCB);
     Safe_Release(m_PointLightBuffer);
+    Safe_Release(m_BonePaletteBuffer);
 }
 
+
+_int CFrameResource::Alloc_BonePalette(_uint count)
+{
+    if (UsedBonePaletteCount + count > MAX_SKIN_MATRICES)
+        return -1;
+
+    const _int first = static_cast<_int>(UsedBonePaletteCount);
+    UsedBonePaletteCount += count;
+    return first;
+}
+
+D3D12_GPU_VIRTUAL_ADDRESS CFrameResource::Get_BonePaletteAddress(_uint firstIndex) const
+{
+    return m_BonePaletteBuffer->Resource()->GetGPUVirtualAddress() + static_cast<UINT64>(firstIndex) * sizeof(_float4x4);
+}

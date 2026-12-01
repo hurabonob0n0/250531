@@ -51,6 +51,23 @@ Texture2D gTextureMaps[500] : register(t2);
 StructuredBuffer<MaterialData> gMaterialData : register(t0, space1);
 StructuredBuffer<InstanceData> gInstanceData : register(t1, space1);
 
+#ifdef SKINNED
+// Week 3 skinning. Bone palette of the character being drawn (DefaultRS slot 10, root SRV).
+// gBonePalette[i] = Offset[i] * Global[i]: mesh space -> bone space -> posed model space.
+// Transposed on the CPU like every other matrix here (HLSL default is column_major).
+StructuredBuffer<float4x4> gBonePalette : register(t3, space1);
+
+// Blend the (up to) 4 bone matrices by weight, then transform the vertex once.
+// Same result as transforming by each bone and blending the positions, but one mul per attribute.
+float4x4 SkinMatrix(uint4 boneIndices, float4 boneWeights)
+{
+    return gBonePalette[boneIndices.x] * boneWeights.x
+         + gBonePalette[boneIndices.y] * boneWeights.y
+         + gBonePalette[boneIndices.z] * boneWeights.z
+         + gBonePalette[boneIndices.w] * boneWeights.w;
+}
+#endif
+
 
 SamplerState gsamPointWrap : register(s0);
 SamplerState gsamPointClamp : register(s1);

@@ -8,7 +8,7 @@ class CRenderObject;
 class ENGINE_DLL CRenderer : public CComponent
 {
 public:
-	enum RENDERGROUP { RG_PRIORITY, RG_NONLIGHT, RG_NONBLEND, RG_BLEND, RG_UI,RG_BULLETPATH,  RG_END };
+	enum RENDERGROUP { RG_PRIORITY, RG_NONLIGHT, RG_NONBLEND, RG_BLEND, RG_UI,RG_BULLETPATH, RG_SKINNED, RG_END };	// RG_SKINNED: skinned characters (week 3), own PSOs in shadow / forward / G-Buffer passes
 
 public:
 	CRenderer(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pCommandList ,class CGameInstance* pGameInstance);
@@ -30,6 +30,7 @@ public:
 	HRESULT Initialize(void* pArg) override;
 	void Render();
 	static const wchar_t* Get_RenderPathName();	// current render path (L key) for the window title
+	static void Set_StatusExtraLines(const wstring& lines);	// extra lines for the status console (e.g. animation state), one per \n
 
 private:
 	vector<CRenderObject*> m_vRenderObjects[RG_END];
@@ -45,6 +46,7 @@ private:
 	void Render_Blend();
 	void Render_UI();
 	void Render_BulletPath();
+	void Render_Skinned();	// RG_SKINNED. Caller sets the skinned PSO for the pass
 	void Bind_DefaultRS_for_MainPass();	// DefaultRS + PassCB(0) + shadow map + texture table + debug mode
 	void Handle_DebugKeys();			// debug view / bloom / tonemap / forward-deferred keys
 	void Render_Scene_Forward();		// old path: everything lit while drawing, into the HDR RT

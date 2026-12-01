@@ -30,6 +30,8 @@
 #include "Ping.h"
 #include "UICompass.h"
 #include "SmokeEffect.h"
+#include "Character.h"
+#include "SkinnedModel.h"
 /*-----------------
 	For Server
 -----------------*/
@@ -200,7 +202,25 @@ HRESULT CMainApp::Initialize(HINSTANCE g_hInstance)
 	m_GameInstance->Add_PrototypeObject("BulletPath", CBulletPath::Create());
 
 	m_GameInstance->Add_PrototypeObject("Ping", CPing::Create());
-	
+
+	// 3주차 스키닝 캐릭터. .skm 이 있을 때만 (Client/Tools/SkinBaker/bake_character.bat 으로 FBX 에서 굽는다)
+	// 게임은 FBX/assimp 를 쓰지 않고 구운 바이너리만 읽는다. 같은 폴더의 .anm 클립도 전부 읽는다
+	bool bHasCharacter = false;
+	{
+		const string strCharacterPath = "../bin/Models/Character/Character.skm";
+		if (CModelBaker::Is_File_Exist(strCharacterPath))
+		{
+			CSkinnedModel* pCharacterModel = CSkinnedModel::Create(m_GameInstance->Get_Device(), m_GameInstance->Get_CommandList(), strCharacterPath);
+			if (nullptr != pCharacterModel)
+			{
+				pCharacterModel->Load_Clips_In_Folder();
+				m_GameInstance->AddPrototype("CharacterModel", pCharacterModel);
+				m_GameInstance->Add_PrototypeObject("Character", CCharacter::Create());
+				bHasCharacter = true;
+			}
+		}
+	}
+
 	auto* FM = FMOD_Manager::Get_Instance();
 	if (!FM->Initialize(512, /*distanceScale*/1.0f)) {
 		MessageBox(nullptr, L"FMOD init failed", L"Error", MB_OK);
@@ -408,6 +428,9 @@ HRESULT CMainApp::Initialize(HINSTANCE g_hInstance)
 
 
 	m_GameInstance->AddObject("Tree", "Tree", nullptr);
+
+	if (bHasCharacter)
+		m_GameInstance->AddObject("Character", "Character", nullptr);
 
 
 

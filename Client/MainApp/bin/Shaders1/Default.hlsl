@@ -24,6 +24,10 @@ struct VertexIn
     float3 NormalL : NORMAL;
 	float2 TexC    : TEXCOORD;
 	float3 TangentU : TANGENT;
+#ifdef SKINNED
+	uint4  BoneIndices : BLENDINDEX;    // VTXANIMMESH (Engine_Struct.cpp)
+	float4 BoneWeights : BLENDWEIGHT;
+#endif
 };
 
 struct VertexOut
@@ -43,18 +47,29 @@ VertexOut VS(VertexIn vin)
 	// Fetch the material data.
 	MaterialData matData = gMaterialData[gMaterialIndex];
 	
+#ifdef SKINNED
+    // Skinning: mesh space -> posed model space, then the usual world transform.
+    // Normal/tangent use the 3x3 part (assumes no non-uniform scale in the bones).
+    float4x4 skin = SkinMatrix(vin.BoneIndices, vin.BoneWeights);
+    float3 posL     = mul(float4(vin.PosL, 1.0f), skin).xyz;
+    float3 normalL  = mul(vin.NormalL, (float3x3)skin);
+    float3 tangentL = mul(vin.TangentU, (float3x3)skin);
+#else
     // Bend the tank track onto the road wheels (no-op for every other mesh).
     float3 posL = vin.PosL;
     posL.z += TrackSag(posL);
+    float3 normalL  = vin.NormalL;
+    float3 tangentL = vin.TangentU;
+#endif
 
     // Transform to world space.
     float4 posW = mul(float4(posL, 1.0f), gWorld);
     vout.PosW = posW.xyz;
 
-    // Assumes nonuniform scaling; otherwise, need to use inverse-transpose of world matrix.
-    vout.NormalW = mul(vin.NormalL, (float3x3)gWorld);
-	
-	vout.TangentW = mul(vin.TangentU, (float3x3)gWorld);
+    // Assumes uniform scaling; with non-uniform scaling the normal needs the inverse-transpose of the world matrix.
+    vout.NormalW = mul(normalL, (float3x3)gWorld);
+
+	vout.TangentW = mul(tangentL, (float3x3)gWorld);
 
     // Transform to homogeneous clip space.
     vout.PosH = mul(posW, gViewProj);

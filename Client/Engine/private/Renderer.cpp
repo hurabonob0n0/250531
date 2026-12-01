@@ -35,6 +35,9 @@ static const int GBUFFER_THUMBNAIL_COUNT = 5;   // 알베도, 노멀, 광택, �
 // 이번 프레임 점광원 개수 (Render() 시작에서 CLightMgr 가 FrameResource 버퍼에 올린 수)
 static UINT  PointLightCount = 0;
 
+// 상태 콘솔 아래에 게임 쪽이 덧붙이는 줄 (CRenderer::Set_StatusExtraLines)
+static std::wstring s_StatusExtraLines;
+
 // PIX 이벤트 (패스별 GPU 시간 측정용). WinPixEventRuntime 없이 커맨드 리스트의 BeginEvent/EndEvent 를 직접 쓴다
 // metadata 0 = 유니코드 문자열 (PIX 의 옛 방식 형식). PIX 타임라인에 이름 붙은 구간으로 보인다
 static void BeginGpuEvent(ID3D12GraphicsCommandList* pCommandList, const wchar_t* name)
@@ -100,6 +103,11 @@ void CRenderer::ResetRenderObjects()
         Safe_Release(pRenderObject);
     }
     m_vRenderObjects[RG_BULLETPATH].clear();
+
+    for (auto& pRenderObject : m_vRenderObjects[RG_SKINNED]) {
+        Safe_Release(pRenderObject);
+    }
+    m_vRenderObjects[RG_SKINNED].clear();
 }
 
 void CRenderer::ChangePSO(const string& PSOName)
@@ -146,8 +154,12 @@ void CRenderer::Render()
     m_CommandList->ClearDepthStencilView(m_GameInstance->m_ShadowMap->mhCpuDsv,
         D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
     m_CommandList->OMSetRenderTargets(0, nullptr, false, &m_GameInstance->m_ShadowMap->mhCpuDsv);
+    // slot 10 본 팔레트: 캐릭터가 Render() 에서 자기 구간 주소로 바꿔 건다. 여기서는 비어 있지 않게 버퍼 시작만 걸어 둔다
+    m_CommandList->SetGraphicsRootShaderResourceView(10, m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0));
     m_GameInstance->Set_ShadowPass(true);
     Render_NonBlend();
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowSkinnedPSO"));   // 스키닝 캐릭터도 그림자를 드리운다
+    Render_Skinned();
     m_GameInstance->Set_ShadowPass(false);
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_GameInstance->m_ShadowMap->m_Resource,
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_GENERIC_READ));
@@ -286,6 +298,8 @@ void CRenderer::Bind_DefaultRS_for_MainPass()
     const UINT forwardPointLights = (RenderPath == RP_FORWARD) ? PointLightCount : 0;
     m_CommandList->SetGraphicsRoot32BitConstant(8, forwardPointLights, 0);
     m_CommandList->SetGraphicsRootShaderResourceView(9, m_GameInstance->Get_Current_FrameResource()->m_PointLightBuffer->Resource()->GetGPUVirtualAddress());
+    // slot 10 본 팔레트 (스키닝 캐릭터가 Render() 에서 자기 구간으로 다시 건다)
+    m_CommandList->SetGraphicsRootShaderResourceView(10, m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0));
 }
 
 // 디버그/조절 키. 프레임마다 Render() 시작에서 한 번
@@ -377,6 +391,9 @@ void CRenderer::Render_Scene_Forward()
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("DefaultPSO"));
     Render_NonBlend();
 
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SkinnedPSO"));
+    Render_Skinned();
+
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("EffectPSO"));
     Render_Blend();
 
@@ -417,6 +434,9 @@ void CRenderer::Render_Scene_Deferred()
 
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferPSO"));
     Render_NonBlend();
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferSkinnedPSO"));
+    Render_Skinned();
     EndGpuEvent(m_CommandList);
 
     // (2) 라이팅 패스 -----------------------------------------------------------
@@ -612,17 +632,46 @@ void CRenderer::Update_StatusConsole()
     swprintf_s(lines[n++], L" G-Buffer 썸네일 [H]          : %s", ShowGBufferThumbnails ? (RenderPath != RP_FORWARD ? L"켬 (알베도 | 노멀 | 광택 | 발광 | 깊이)" : L"켬 (Forward 에서는 안 보임)") : L"끔");
     swprintf_s(lines[n++], L" 프레임                       : %.2f ms  (%.0f fps, CPU+GPU 합. 경로별 GPU 시간은 PIX 로)", msPerFrame, 1000.0 / msPerFrame);
 
+    std::vector<std::wstring> allLines(lines, lines + n);
+
+    // 게임 쪽이 넣은 추가 줄 (스키닝 캐릭터의 애니메이션 상태 등). '\n' 으로 나눈다
+    if (!s_StatusExtraLines.empty())
+    {
+        allLines.push_back(L" ------------------------------------------------------------------");
+        size_t start = 0;
+        while (start <= s_StatusExtraLines.size())
+        {
+            const size_t end = s_StatusExtraLines.find(L'\n', start);
+            allLines.push_back(s_StatusExtraLines.substr(start, (end == std::wstring::npos ? s_StatusExtraLines.size() : end) - start));
+            if (end == std::wstring::npos)
+                break;
+            start = end + 1;
+        }
+    }
+
+    // 줄 수가 줄었으면 지난번에 쓴 아래쪽 줄을 빈 줄로 덮는다
+    static size_t lastLineCount = 0;
+    const size_t lineCount = allLines.size();
+    while (allLines.size() < lastLineCount)
+        allLines.push_back(L"");
+    lastLineCount = lineCount;
+
     COORD origin = { 0, 0 };
     SetConsoleCursorPosition(hConsole, origin);
-    for (int i = 0; i < n; ++i)
+    for (const std::wstring& text : allLines)
     {
         // 이전 줄이 더 길었을 때 남는 글자를 지우도록 뒤를 공백으로 채운다 (한글은 2칸이라 넉넉하게)
-        std::wstring line = lines[i];
+        std::wstring line = text;
         line.append(110 > line.size() ? 110 - line.size() : 0, L' ');
         line += L'\n';
         DWORD written = 0;
         WriteConsoleW(hConsole, line.c_str(), static_cast<DWORD>(line.size()), &written, nullptr);
     }
+}
+
+void CRenderer::Set_StatusExtraLines(const wstring& lines)
+{
+    s_StatusExtraLines = lines;
 }
 
 void CRenderer::Render_Priority()
@@ -661,6 +710,20 @@ void CRenderer::Render_NonBlend()
     }
     if(PassNum == 1)
         m_vRenderObjects[RG_NONBLEND].clear();
+}
+
+// 스키닝 캐릭터. NonBlend 처럼 그림자 패스(PassNum 2)와 메인 패스(PassNum 1)에서 두 번 그리고, 메인 패스에서 목록을 비운다
+// PSO 는 부르는 쪽이 패스에 맞게 건다 (ShadowSkinnedPSO / SkinnedPSO / GBufferSkinnedPSO)
+void CRenderer::Render_Skinned()
+{
+    for (auto& pGameObject : m_vRenderObjects[RG_SKINNED])
+    {
+        pGameObject->Render();
+        if (PassNum == 1)
+            Safe_Release(pGameObject);
+    }
+    if (PassNum == 1)
+        m_vRenderObjects[RG_SKINNED].clear();
 }
 
 void CRenderer::Render_Blend()

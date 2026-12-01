@@ -113,6 +113,10 @@ CRootSignature* CRootSignature::CreateDefaultGraphicsRootSignature()
 	// slot 9: 점광원 StructuredBuffer (t2, space1). 루트 SRV (CLightMgr 가 FrameResource 버퍼에 올린 것)
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 2, 1, D3D12_SHADER_VISIBILITY_PIXEL);
 
+	// slot 10: 본 팔레트 StructuredBuffer<float4x4> (t3, space1). 루트 SRV, 정점 셰이더만 (3주차 스키닝)
+	// 캐릭터마다 FrameResource 버퍼 안의 자기 구간 주소를 건다 → 디스크립터를 만들 필요가 없다
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 3, 1, D3D12_SHADER_VISIBILITY_VERTEX);
+
 	auto staticSamplers = GetStaticSamplers();
 
 	D3D12_ROOT_SIGNATURE_FLAGS rootSignatureFlags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
