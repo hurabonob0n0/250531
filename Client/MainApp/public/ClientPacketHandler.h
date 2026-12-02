@@ -49,6 +49,17 @@ public:
 
 	static void Handle_S_ADD_PING(BYTE* buffer, int32 len);
 
+	/*  서버 패킷이 화면에 일으키는 일(연출, UI, HP).
+		네트워크 핸들러와 싱글플레이 규칙(COfflineMatch)이 같은 함수를 불러서 두 경로의 결과가 같다.
+		포탄 발사·폭발 연출은 CBulletPath::Spawn_Shot / Spawn_Explosion 이 같은 역할을 한다. */
+	static void Apply_TankHit();						// 내가 쏜 포탄이 적에게 맞음 (S_TANK_HIT)
+	static void Apply_TankDamaged();					// 내 탱크가 맞음 (S_TANK_DAMAGED)
+	static void Apply_TankDead(uint8 tankIndex);		// 탱크 파괴 (S_TANK_DEAD). 내 탱크면 리스폰 선택 UI
+	static void Apply_TankKill();						// 내가 적을 파괴 (S_TANK_KILL)
+	static void Apply_GameResult(bool isWin);			// S_GAME_WIN / S_GAME_LOSE
+	static void Apply_Capture(uint8 blue, uint8 red);	// 점령 게이지 (S_CAPTURE)
+	static void Apply_AirDrop(uint8 areaIndex);			// 폭격기 출발 (S_AIRDROP_INDEX)
+
 
 	static SendBufferRef Make_C_MOVE(_float4x4& worldMatrix, float potapRotation, float posinRotation, const int8* pWheelSag);
 	static SendBufferRef Make_C_SHOT(float PosX, float PosY, float PosZ, float nDirX, float nDirY, float nDirZ);

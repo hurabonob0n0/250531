@@ -104,13 +104,15 @@ float3 ObjectAlbedoTint(float3 posW, out bool isBorderLine)
         if (dist >= radius - 5.f && dist <= radius)
             isBorderLine = true;
         if (dist < radius - 5.f)
-            tint.b *= 1.2f;             // was litColor.b += 0.05 (gamma)
+            tint *= float3(0.85f, 0.95f, 1.5f);  // play area: bluish (was b * 1.2, too faint on sand)
     }
 
+    // Team colors: boosting one channel alone (r * 1.5) barely showed on the sand-colored tank,
+    // so the other channels are pulled down as well to make the hue obvious.
     if (gObjPad1 == 1)
-        tint.r *= 1.5f;                 // was litColor.r += 0.1
+        tint *= float3(1.8f, 0.55f, 0.5f);       // red team
     else if (gObjPad1 == 2)
-        tint.b *= 1.5f;                 // was litColor.b += 0.1
+        tint *= float3(0.55f, 0.75f, 1.8f);      // blue team
     else if (gObjPad1 == 3)
         tint *= 0.65f;                  // was litColor.rgb -= 0.1
 

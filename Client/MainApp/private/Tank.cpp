@@ -12,6 +12,7 @@
 #include "FMOD_Manager.h"
 #include "Camera_Free.h"
 #include "Terrain.h"
+#include "OfflineMatch.h"
 
 
 
@@ -207,6 +208,10 @@ void CTank::Tick(float fTimeDelta)
 
 void CTank::LateTick(float fTimeDelta)
 {
+
+	/* 남의 탱크가 파괴된 동안은 그리지 않는다 (싱글플레이 AI. 멀티의 남의 탱크는 _isSpawn 이 늘 true 라 그대로) */
+	if (!_myPlayer && !_isSpawn)
+		return;
 
 	__super::LateTick(fTimeDelta);
 
@@ -605,15 +610,19 @@ void CTank::Request_Air_Drop()
 
 	if (!_airdropMode) return;     // 모드일 때만 입력 처리
 	if (!_airdropReady) return;    // 쿨타임 중 차단
-	if (!Network_Manager::GetInstance()->isConnected()) return;
 
 	for (uint8 slot = 1; slot <= 9; ++slot)
 	{
 		char key = '0' + slot; // '1'~'9'
 		if (m_GameInstance->Key_Down(key))
 		{
-			auto sendBuffer = ClientPacketHandler::Make_C_AIRDROP(slot); // 숫자 그대로
-			Network_Manager::GetInstance()->Send(sendBuffer);
+			if (Network_Manager::GetInstance()->isConnected())
+			{
+				auto sendBuffer = ClientPacketHandler::Make_C_AIRDROP(slot); // 숫자 그대로
+				Network_Manager::GetInstance()->Send(sendBuffer);
+			}
+			else	// 싱글플레이: 서버의 CreateBomb 을 COfflineMatch 가 대신한다 (폭격기 + 폭탄 12개)
+				COfflineMatch::Get_Instance()->Request_AirDrop(Network_Manager::GetInstance()->GetMyTankIndex(), slot);
 
 			// 쿨타임 시작
 			_airdropReady = false;
@@ -659,7 +668,7 @@ void CTank::UpdateAirDropCooldown(float dt)
 bool CTank::CanEnterAirDropMode() const
 {
 	if (!_isSpawn) return false;
-	if (!Network_Manager::GetInstance()->isConnected()) return true;
+	/* 예전엔 오프라인이면 쿨타임 없이 true 였다(UI 확인용). 이제 싱글에서도 폭탄이 실제로 떨어지므로 쿨타임을 지킨다 */
 	if (!_airdropReady) return false;
 	//if (Network_Manager::GetInstance()->MyControlTarget != CONTROL_POSIN) return false;
 	return true;
@@ -1456,7 +1465,9 @@ void CTank::Shoot_Offline()
 {
 	_vector vPos, vDir;
 	Calc_ShotOriginAndDir(vPos, vDir);
-	CBulletPath::Spawn_Shot(static_cast<uint8>(Network_Manager::GetInstance()->GetMyTankIndex()), vPos, vDir);
+	const int iMyTank = Network_Manager::GetInstance()->GetMyTankIndex();
+	CBulletPath::Spawn_Shot(static_cast<uint8>(iMyTank), vPos, vDir);	// 궤적·연기·소리 (S_BULLET_ADD 연출)
+	COfflineMatch::Get_Instance()->Add_Bullet(iMyTank, vPos, vDir);	// 판정 (서버의 C_SHOT 처리)
 
 	if (auto* pReloading = dynamic_cast<CUIReloading*>(m_GameInstance->GetGameObject("UI", UI_RELOADING)))
 		pReloading->Set_Reloading();
@@ -1712,6 +1723,8 @@ void CTank::setRespawn() {
 			auto sendBuffer = ClientPacketHandler::Make_C_TANK_RESPAWN(TempMat, m_fPotapRotation, m_fPosinRotation);
 			Network_Manager::GetInstance()->Send(sendBuffer);
 		}
+		else
+			COfflineMatch::Get_Instance()->On_PlayerRespawn();	// 싱글플레이: 서버의 SetTankRespawn (HP 100, 다시 판정 대상)
 
 		dynamic_cast<CDrone*>(CGameInstance::Get_Instance()->GetGameObject("Drone", Network_Manager::GetInstance()->GetMyTankIndex()))->Set_My_DronePos_OnTank(TempMat);
 		Choiced_Pos = 0;

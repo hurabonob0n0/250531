@@ -186,6 +186,9 @@
     <ClInclude Include="..\public\Client_pch.h">
       <Filter>Client_Pch</Filter>
     </ClInclude>
+    <ClInclude Include="..\public\OfflineMatch.h">
+      <Filter>98.ForServer\PacketHandler</Filter>
+    </ClInclude>
     <ClInclude Include="..\public\ClientPacketHandler.h">
       <Filter>98.ForServer\PacketHandler</Filter>
     </ClInclude>
@@ -349,6 +352,9 @@
     </ClCompile>
     <ClCompile Include="..\private\Client_pch.cpp">
       <Filter>Client_Pch</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\OfflineMatch.cpp">
+      <Filter>98.ForServer\PacketHandler</Filter>
     </ClCompile>
     <ClCompile Include="..\private\ClientPacketHandler.cpp">
       <Filter>98.ForServer\PacketHandler</Filter>

@@ -172,6 +172,7 @@
     <ClInclude Include="..\public\Camera_Drone.h" />
     <ClInclude Include="..\public\Camera_Free.h" />
     <ClInclude Include="..\public\ClientPacketHandler.h" />
+    <ClInclude Include="..\public\OfflineMatch.h" />
     <ClInclude Include="..\public\Client_Defines.h" />
     <ClInclude Include="..\public\Client_Globals.h" />
     <ClInclude Include="..\public\Client_pch.h" />
@@ -250,6 +251,7 @@
     <ClCompile Include="..\private\Camera_Drone.cpp" />
     <ClCompile Include="..\private\Camera_Free.cpp" />
     <ClCompile Include="..\private\ClientPacketHandler.cpp" />
+    <ClCompile Include="..\private\OfflineMatch.cpp" />
     <ClCompile Include="..\private\Client_Globals.cpp" />
     <ClCompile Include="..\private\Client_pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

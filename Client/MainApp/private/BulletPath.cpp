@@ -5,6 +5,7 @@
 #include "Tank.h"
 #include "Network_Manager.h"
 #include "FMOD_Manager.h"
+#include "OfflineMatch.h"
 
 CBulletPath::CBulletPath() : CRenderObject()
 {
@@ -86,7 +87,8 @@ void CBulletPath::LateTick(float fTimeDelta){
 
 	const bool wasCollision = isCollision;
 
-	if (Network_Manager::GetInstance()->isConnected() && (m_GameInstance->GetLayerSize("Tank") > 1))
+	// 탱크에 닿으면 궤적을 거기서 멈춘다 (판정과 폭발은 서버 / 싱글은 COfflineMatch 가 한다)
+	if (m_GameInstance->GetLayerSize("Tank") > 1)
 	{
 		if (CheckCollisionWithTank()) {
 			isCollision = true;
@@ -98,10 +100,11 @@ void CBulletPath::LateTick(float fTimeDelta){
 		isCollision = true;
 	}
 
-	// 싱글플레이: 서버가 S_WEAPON_HIT 를 보내 주지 않으므로 처음 땅에 닿은 순간 직접 폭발시킨다
-	// (멀티는 서버가 판정해서 보낸 위치로 ClientPacketHandler 가 폭발을 만든다)
+	// 예전 싱글플레이 경로: 서버가 없으면 처음 땅에 닿은 순간 여기서 직접 폭발시켰다.
+	// 이제 싱글은 COfflineMatch 가 서버처럼 판정해서 폭발시키므로, 그게 꺼져 있을 때만 쓴다(안 그러면 두 번 터진다)
 	// m_Pos2 는 충돌 뒤에도 계속 움직이므로 충돌한 그 프레임에만 처리한다
-	if (!wasCollision && isCollision && !Network_Manager::GetInstance()->isConnected())
+	if (!wasCollision && isCollision && !Network_Manager::GetInstance()->isConnected()
+		&& !COfflineMatch::Get_Instance()->Is_Active())
 	{
 		const float x = XMVectorGetX(m_Pos2);
 		const float z = XMVectorGetZ(m_Pos2);
@@ -223,7 +226,7 @@ bool CBulletPath::CheckCollisionWithTank()
 			continue;
 
 		CTank* pTank = dynamic_cast<CTank*>(m_GameInstance->GetGameObject("Tank", i));
-		if (!pTank) continue;
+		if (!pTank || !pTank->_isSpawn) continue;	// 파괴되어 숨겨진 탱크(싱글 AI)에 궤적이 걸리지 않게
 
 
 		// 탱크 중심 위치
@@ -255,8 +258,8 @@ void CBulletPath::Add_MuzzleFlashLight(_fvector vPos)
 {
 	CLightMgr::POINTLIGHT_DESC desc;
 	XMStoreFloat3(&desc.Position, vPos);
-	desc.Color = XMFLOAT3(6.0f, 3.5f, 1.2f);	// 주황빛 섬광
-	desc.Radius = 20.f;
+	desc.Color = XMFLOAT3(2.4f, 1.4f, 0.5f);	// 주황빛 섬광 (12/2: 6/3.5/1.2, 반경 20 은 너무 과해서 줄임)
+	desc.Radius = 14.f;
 	desc.Duration = 10.f;						// 짧게 번쩍
 	CGameInstance::Get_Instance()->Add_PointLight(desc);
 }
@@ -266,8 +269,8 @@ void CBulletPath::Add_ExplosionLight(_fvector vPos)
 	CLightMgr::POINTLIGHT_DESC desc;
 	// 지면에 딱 붙이면 바닥 노멀과 거의 평행해 N·L 이 작아진다 → 조금 띄워서 주변 땅을 비추게
 	XMStoreFloat3(&desc.Position, XMVectorAdd(vPos, XMVectorSet(0.f, 3.f, 0.f, 0.f)));
-	desc.Color = XMFLOAT3(10.0f, 5.0f, 1.5f);	// 머즐보다 크고 오래
-	desc.Radius = 40.f;
+	desc.Color = XMFLOAT3(4.0f, 2.0f, 0.6f);	// 머즐보다 크고 오래 (12/2: 10/5/1.5, 반경 40 은 너무 과해서 줄임)
+	desc.Radius = 28.f;
 	desc.Duration = 10.f;
 	CGameInstance::Get_Instance()->Add_PointLight(desc);
 }

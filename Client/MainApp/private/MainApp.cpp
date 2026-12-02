@@ -32,6 +32,7 @@
 #include "SmokeEffect.h"
 #include "Character.h"
 #include "SkinnedModel.h"
+#include "OfflineMatch.h"
 /*-----------------
 	For Server
 -----------------*/
@@ -374,8 +375,13 @@ HRESULT CMainApp::Initialize(HINSTANCE g_hInstance)
 		dynamic_cast<CTank*>(m_GameInstance->GetGameObject("Tank", 0))->set_MyPlayer();
 		dynamic_cast<CTank*>(m_GameInstance->GetGameObject("Tank", 0))->Set_MyPos(10.f, 40.f, 10.f);
 
-		_matrix mat2 = XMMatrixTranslation(30.f, 40.f, 10.f);
-		m_GameInstance->AddObject("Tank", "Tank", &mat2);
+		/* 적 AI 탱크 (빨강). 위치·포탑은 COfflineMatch 가 매 프레임 '남의 탱크' 경로로 넣는다.
+		   예전엔 여기 탱크 하나를 그냥 세워 둬서, 아무도 위치를 안 넣어 주니 y=40 공중에 떠 있었다 */
+		for (int i = 0; i < OFFLINE_AI_TANK_COUNT; ++i)
+		{
+			_matrix matAI = XMMatrixTranslation(0.f, 40.f, 150.f);
+			m_GameInstance->AddObject("Tank", "Tank", &matAI);
+		}
 
 
 
@@ -438,6 +444,10 @@ HRESULT CMainApp::Initialize(HINSTANCE g_hInstance)
 	m_GameInstance->AddObject("Zet", "Zet", &matZet);
 
 	m_GameInstance->m_ShadowMap->Set_My_Tank_Index(Network_Manager::GetInstance()->GetMyTankIndex());
+
+	/* 싱글플레이: 서버 대신 게임 규칙(피격, 점령, 에어드롭, 승패)과 적 AI 를 클라에서 돌린다 */
+	if (!Network_Manager::GetInstance()->isConnected())
+		COfflineMatch::Get_Instance()->Begin(OFFLINE_AI_TANK_COUNT);
 
 	m_GameInstance->Execute_CommandList();
 
@@ -774,6 +784,10 @@ void CMainApp::Toggle_Fullscreen()
 void CMainApp::Update(const CTimer* Timer)
 {
 	m_GameInstance->Update(m_Timer);
+
+	/* 오브젝트 Tick 뒤, LateTick 앞: AI 가 넣은 위치를 탱크 LateTick 의 보간이 이번 프레임에 바로 쓴다 */
+	if (!Network_Manager::GetInstance()->isConnected())
+		COfflineMatch::Get_Instance()->Tick(m_Timer->DeltaTime());
 }
 
 void CMainApp::Late_Update(const CTimer* Timer)
