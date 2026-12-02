@@ -1,4 +1,5 @@
 #include "Client_pch.h"
+#include "Client_Globals.h"
 #include "GameLobby.h"
 #include "Bmp_Manager.h"
 #include "Level_Manager.h"
@@ -19,6 +20,15 @@ void GameLobby::Initialize(HWND hand)
 	InitBmps(hand);
  
     Level_Manager::Get_Instance()->Level_Change(LEVEL_MENU);
+
+	/*  실행 인자 -offline 이면 메뉴를 건너뛰고 바로 싱글플레이로 들어간다.
+		(스크린샷·영상 자동 캡처용. 인자 없이 실행하면 예전과 똑같다)
+		싱글 버튼을 눌렀을 때와 같은 두 줄 - Button.cpp BUTTON_SINGLEPLAY 참고 */
+	if (wcsstr(GetCommandLineW(), L"-offline"))
+	{
+		MultiPlay = false;
+		Level_Manager::Get_Instance()->SetGamePlayMode();
+	}
 }
 
 void GameLobby::Update(void)

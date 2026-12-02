@@ -30,6 +30,7 @@ const wchar_t* CRenderer::Get_RenderPathName()
 
 // G-Buffer 썸네일 (H 키). Deferred 경로에서만 그린다 (Forward 는 G-Buffer 를 안 채운다)
 static bool  ShowGBufferThumbnails = true;
+static bool  HideUI = false;           // F9 : UI(조준선, 체력바, 나침반) 숨기기. 스크린샷·영상 촬영용
 static const int GBUFFER_THUMBNAIL_COUNT = 5;   // 알베도, 노멀, 광택, 발광, 깊이
 
 // 이번 프레임 점광원 개수 (Render() 시작에서 CLightMgr 가 FrameResource 버퍼에 올린 수)
@@ -319,6 +320,9 @@ void CRenderer::Handle_DebugKeys()
     // H : G-Buffer 썸네일 켜기/끄기
     if (m_GameInstance->Key_Down('H'))
         ShowGBufferThumbnails = !ShowGBufferThumbnails;
+
+    if (m_GameInstance->Key_Down(VK_F9))
+        HideUI = !HideUI;
 
     // 오른쪽 화살표 : 디버그 보기 순환
     //   Forward  0 조명, 1 노멀, 2 그림자
@@ -741,7 +745,8 @@ void CRenderer::Render_UI()
 {
     for (auto& pGameObject : m_vRenderObjects[RG_UI])
     {
-        pGameObject->Render();
+        if (!HideUI)                // 숨겨도 등록 때 AddRef 한 것은 똑같이 놓아야 한다
+            pGameObject->Render();
 
         Safe_Release(pGameObject);
     }

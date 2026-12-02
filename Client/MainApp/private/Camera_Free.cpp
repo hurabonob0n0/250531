@@ -246,8 +246,81 @@ void CCamera_Free::PassCBSetting()
 	currPassCB->CopyData(0, pc);
 }
 
+/*  F7 : 스키닝 캐릭터를 옆에서 따라가는 고정 카메라 (시연 영상 촬영용).
+	마우스를 무시하고 매 프레임 캐릭터 오른쪽 방향으로 일정 거리에 둬서, 걷기 동작이 항상 옆모습으로 보이게 한다.
+	캐릭터가 없으면(.skm 없음) 아무 일도 안 한다.
+	캐릭터 월드 행렬에는 스케일(~0.01)이 들어 있으므로 RIGHT 는 정규화하고, POSITION 은 이동 성분이라 그대로 쓴다. */
+static bool  s_bOrbitCharacter = false;
+static const float CHARACTER_CAM_DISTANCE = 5.f;
+static const float CHARACTER_CAM_HEIGHT   = 1.6f;	// 발 기준 카메라 높이
+static const float CHARACTER_CAM_TARGET_Y = 2.3f;	// 발 기준 바라보는 높이. 머리(1.8)보다 위를 봐서 화면 가운데 조준선 UI 가 캐릭터를 가리지 않게
+
+/*  F8 : 렌더링 스크린샷용 고정 카메라. 0 끔 → 1 탱크 3/4 근접 → 2 탱크 뒤 높은 곳에서 앞쪽 점광원 영역 내려다보기 → 0
+	탱크 월드 행렬에도 스케일이 있으므로 LOOK/RIGHT 는 수평으로 눌러 정규화한다. */
+static int   s_iShowcaseCam = 0;
+
+/* 위치를 지형 위로 올린 다음 target 을 보게 한다.
+   LateTick 의 바닥 검사(+1)는 회전을 그대로 두고 높이만 바꾸므로, 여기서 먼저 올려야 구도가 안 틀어진다 */
+static void Place_Camera(CTransform* pTransform, CTerrain* pTerrain, _fvector vPos, _fvector vTarget, float fMinAboveGround)
+{
+	_vector vCam = vPos;
+	if (pTerrain)
+	{
+		const float fGround = pTerrain->Get_Terrain_Heights(XMVectorGetX(vCam), XMVectorGetZ(vCam)) + fMinAboveGround;
+		if (XMVectorGetY(vCam) < fGround)
+			vCam = XMVectorSetY(vCam, fGround);
+	}
+	_float4x4 ident;
+	XMStoreFloat4x4(&ident, XMMatrixIdentity());
+	pTransform->Set_WorldMatrix(ident);
+	pTransform->Set_State(CTransform::STATE_POSITION, vCam);
+	pTransform->Look_At(vTarget);
+}
+
 void CCamera_Free::Tick_For_TPS(float fTimeDelta)
 {
+	if (m_GameInstance->Key_Down(VK_F7))
+	{
+		s_bOrbitCharacter = !s_bOrbitCharacter;
+		s_iShowcaseCam = 0;
+	}
+	if (m_GameInstance->Key_Down(VK_F8))
+	{
+		s_iShowcaseCam = (s_iShowcaseCam + 1) % 3;
+		s_bOrbitCharacter = false;
+	}
+
+	// Get_Object_Component 는 레이어가 비어 있으면 범위 밖 접근이라 크기부터 본다
+	CTransform* pCharacterTransform = (s_bOrbitCharacter && m_GameInstance->GetLayerSize("Character") > 0)
+		? (CTransform*)m_GameInstance->Get_Object_Component("Character", 0, "TransformCom")
+		: nullptr;
+
+	if (pCharacterTransform)
+	{
+		_vector vFeet  = pCharacterTransform->Get_State(CTransform::STATE_POSITION);
+		_vector vSide  = pCharacterTransform->Get_State(CTransform::STATE_RIGHT);
+		vSide = XMVector3Normalize(XMVectorSetY(vSide, 0.f));
+
+		Place_Camera(m_TransformCom, m_Terrain,
+			vFeet + vSide * CHARACTER_CAM_DISTANCE + XMVectorSet(0.f, CHARACTER_CAM_HEIGHT, 0.f, 0.f),
+			vFeet + XMVectorSet(0.f, CHARACTER_CAM_TARGET_Y, 0.f, 0.f), 1.f);
+		return;
+	}
+
+	if (s_iShowcaseCam != 0)
+	{
+		_vector vTank  = m_TankTransform->Get_State(CTransform::STATE_POSITION);
+		_vector vLook  = XMVector3Normalize(XMVectorSetY(m_TankTransform->Get_State(CTransform::STATE_LOOK), 0.f));
+		_vector vRight = XMVector3Normalize(XMVectorSetY(m_TankTransform->Get_State(CTransform::STATE_RIGHT), 0.f));
+		_vector vUp    = XMVectorSet(0.f, 1.f, 0.f, 0.f);
+
+		if (s_iShowcaseCam == 1)		// 탱크 앞쪽 비스듬히, 가까이
+			Place_Camera(m_TransformCom, m_Terrain, vTank + vLook * 12.f + vRight * 9.f + vUp * 4.f, vTank + vUp * 1.5f, 2.f);
+		else							// 탱크 뒤 높은 곳에서 앞쪽(테스트 점광원 ±150 영역)을 내려다봄
+			Place_Camera(m_TransformCom, m_Terrain, vTank - vLook * 35.f + vUp * 28.f, vTank + vLook * 25.f, 5.f);
+		return;
+	}
+
 	m_fYRot_TPS += m_GameInstance->Get_Mouse_XDelta() * 0.005f;
 	m_fXRot_TPS += m_GameInstance->Get_Mouse_YDelta() * 0.005f;
 	//m_Distance_TPS -= (float)m_GameInstance->Get_Mouse_Scroll() * 0.005f;
