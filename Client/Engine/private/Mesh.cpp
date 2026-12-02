@@ -103,6 +103,7 @@ void CMesh::Update()
 	m_CBBinding->Set_WorldMatrix(mat);
 	m_CBBinding->Set_TexCoordMatrix(XMMatrixIdentity());
 	m_CBBinding->Set_TrackSag(m_TrackSagA, m_TrackSagB, m_TrackParam);
+	m_CBBinding->Set_TrackLink(m_TrackLink);
 
 	m_CBBinding->Update_CBView();
 }

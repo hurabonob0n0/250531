@@ -40,7 +40,7 @@ struct VertexOut
 	float2 TexC    : TEXCOORD;
 };
 
-VertexOut VS(VertexIn vin)
+VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID)
 {
 	VertexOut vout = (VertexOut)0.0f;
 
@@ -55,11 +55,13 @@ VertexOut VS(VertexIn vin)
     float3 normalL  = mul(vin.NormalL, (float3x3)skin);
     float3 tangentL = mul(vin.TangentU, (float3x3)skin);
 #else
-    // Bend the tank track onto the road wheels (no-op for every other mesh).
-    float3 posL = vin.PosL;
-    posL.z += TrackSag(posL);
+    // Tank track (no-op for every other mesh): first slide the links along the loop so the
+    // track turns, then bend the bottom run onto the road wheels at the moved position.
+    float3 posL     = vin.PosL;
     float3 normalL  = vin.NormalL;
     float3 tangentL = vin.TangentU;
+    TrackLinkMove(vertexID, posL, normalL, tangentL);
+    posL.z += TrackSag(posL);
 #endif
 
     // Transform to world space.

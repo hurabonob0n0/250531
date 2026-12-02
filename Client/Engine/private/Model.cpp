@@ -98,6 +98,11 @@ void CModel::Set_TrackSag(_uint MeshIndex, const _float4& SagA, const _float4& S
 	m_Meshes[MeshIndex]->Set_TrackSag(SagA, SagB, Param);
 }
 
+void CModel::Set_TrackLink(_uint MeshIndex, const _float4& Link)
+{
+	m_Meshes[MeshIndex]->Set_TrackLink(Link);
+}
+
 void CModel::Set_Team(int redorblue)
 {
 	for (int i = 0; i < 55; ++i)

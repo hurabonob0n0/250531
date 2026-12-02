@@ -157,6 +157,7 @@ void CRenderer::Render()
     m_CommandList->OMSetRenderTargets(0, nullptr, false, &m_GameInstance->m_ShadowMap->mhCpuDsv);
     // slot 10 본 팔레트: 캐릭터가 Render() 에서 자기 구간 주소로 바꿔 건다. 여기서는 비어 있지 않게 버퍼 시작만 걸어 둔다
     m_CommandList->SetGraphicsRootShaderResourceView(10, m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0));
+    Bind_TrackRig();
     m_GameInstance->Set_ShadowPass(true);
     Render_NonBlend();
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowSkinnedPSO"));   // 스키닝 캐릭터도 그림자를 드리운다
@@ -301,6 +302,17 @@ void CRenderer::Bind_DefaultRS_for_MainPass()
     m_CommandList->SetGraphicsRootShaderResourceView(9, m_GameInstance->Get_Current_FrameResource()->m_PointLightBuffer->Resource()->GetGPUVirtualAddress());
     // slot 10 본 팔레트 (스키닝 캐릭터가 Render() 에서 자기 구간으로 다시 건다)
     m_CommandList->SetGraphicsRootShaderResourceView(10, m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0));
+    Bind_TrackRig();
+}
+
+// slot 11 궤도 리그 (탱크 궤도 링크 이동, Common.hlsl 의 TrackLinkMove). 모든 탱크가 같은 버퍼를 쓴다
+// 리그 파일이 없어서 버퍼가 없으면 셰이더가 읽지 않지만(gTrackLink.w = 0), 루트 SRV 를 빈 주소로 두지 않으려고 아무 버퍼나 건다
+void CRenderer::Bind_TrackRig()
+{
+    D3D12_GPU_VIRTUAL_ADDRESS rig = m_GameInstance->Get_TrackRigAddress();
+    if (rig == 0)
+        rig = m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0);
+    m_CommandList->SetGraphicsRootShaderResourceView(11, rig);
 }
 
 // 디버그/조절 키. 프레임마다 Render() 시작에서 한 번

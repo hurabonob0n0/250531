@@ -48,6 +48,7 @@ private:
 	void Render_BulletPath();
 	void Render_Skinned();	// RG_SKINNED. Caller sets the skinned PSO for the pass
 	void Bind_DefaultRS_for_MainPass();	// DefaultRS + PassCB(0) + shadow map + texture table + debug mode
+	void Bind_TrackRig();				// DefaultRS slot 11: tank track rig buffer (TrackLinkMove in Common.hlsl)
 	void Handle_DebugKeys();			// debug view / bloom / tonemap / forward-deferred keys
 	void Render_Scene_Forward();		// old path: everything lit while drawing, into the HDR RT
 	void Render_Scene_Deferred();		// G-Buffer pass -> lighting pass -> sky + transparent forward, into the HDR RT

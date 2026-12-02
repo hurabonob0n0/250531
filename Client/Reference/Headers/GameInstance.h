@@ -175,6 +175,14 @@ public:
 public:
 	void Release_Engine();
 
+public:	/* Tank track rig (link paths + per-vertex anchors) read by TrackLinkMove() in Common.hlsl.
+	   One shared buffer for every tank; DefaultRS slot 11. */
+	HRESULT Create_TrackRigBuffer(const void* pData, UINT64 iByteSize);
+	D3D12_GPU_VIRTUAL_ADDRESS Get_TrackRigAddress() const { return m_pTrackRigBuffer ? m_pTrackRigBuffer->GetGPUVirtualAddress() : 0; }
+private:
+	ID3D12Resource*			m_pTrackRigBuffer = nullptr;
+	ID3D12Resource*			m_pTrackRigUpload = nullptr;	/* kept until shutdown: the copy is recorded on the init command list */
+
 
 private:
 	CGraphic_Dev*			m_Graphic_Dev;

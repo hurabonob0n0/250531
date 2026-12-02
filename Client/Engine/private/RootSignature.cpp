@@ -117,6 +117,10 @@ CRootSignature* CRootSignature::CreateDefaultGraphicsRootSignature()
 	// 캐릭터마다 FrameResource 버퍼 안의 자기 구간 주소를 건다 → 디스크립터를 만들 필요가 없다
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 3, 1, D3D12_SHADER_VISIBILITY_VERTEX);
 
+	// slot 11: 탱크 궤도 리그 StructuredBuffer<float> (t4, space1). 루트 SRV, 정점 셰이더만
+	// 링크 핀 경로 + 정점별 경로 위치. 모든 탱크가 같은 버퍼 하나를 쓴다 (CGameInstance::Create_TrackRigBuffer)
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 4, 1, D3D12_SHADER_VISIBILITY_VERTEX);
+
 	auto staticSamplers = GetStaticSamplers();
 
 	D3D12_ROOT_SIGNATURE_FLAGS rootSignatureFlags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;

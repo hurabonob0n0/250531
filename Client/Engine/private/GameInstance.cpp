@@ -422,6 +422,23 @@ void CGameInstance::Free()
 	//CGameInstance::Release();
 }
 
+/*  궤도 리그(링크 경로 + 정점별 경로 위치)를 GPU 버퍼 하나로 올린다. 모든 탱크가 같이 쓴다.
+	초기화 중(커맨드 리스트가 열려 있을 때) 한 번 부른다. 복사 명령이 그 리스트에 기록되므로
+	업로드 버퍼는 실행이 끝날 때까지 살아 있어야 해서 종료 때까지 들고 있는다(작다: 약 2.4MB).
+	셰이더에서는 Common.hlsl 의 gTrackRig (StructuredBuffer<float>, t4 space1, DefaultRS slot 11) */
+HRESULT CGameInstance::Create_TrackRigBuffer(const void* pData, UINT64 iByteSize)
+{
+	if (m_pTrackRigBuffer || !pData || iByteSize == 0)
+		return E_FAIL;
+
+	m_pTrackRigBuffer = d3dUtil::CreateDefaultBuffer(Get_Device(), Get_CommandList(), pData, iByteSize, &m_pTrackRigUpload);
+	if (!m_pTrackRigBuffer)
+		return E_FAIL;
+
+	m_pTrackRigBuffer->SetName(L"TrackRig");
+	return S_OK;
+}
+
 void CGameInstance::Release_Engine()
 {
 	m_FrameResourceMgr->Flush_CommandQueue();
@@ -442,6 +459,8 @@ void CGameInstance::Release_Engine()
 	Safe_Release(m_BloomTarget[0]);
 	Safe_Release(m_BloomTarget[1]);
 	Safe_Release(m_HDRTarget);
+	Safe_Release(m_pTrackRigBuffer);
+	Safe_Release(m_pTrackRigUpload);
 	Safe_Release(m_ShadowMap);
 	Safe_Release(m_TextureMgr);
 	Safe_Release(m_MaterialMgr);
