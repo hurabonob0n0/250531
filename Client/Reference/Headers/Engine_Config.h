@@ -25,13 +25,17 @@
     지형(Terrain)
 
     TERRAIN_MAP_SIZE    : 높이맵 한 변의 샘플 수. 월드 크기와 1:1 (4096 x 4096)
-    TERRAIN_VERTEX_STEP : 몇 샘플마다 정점을 하나 놓을지.
+    TERRAIN_VERTEX_STEP : 몇 샘플마다 정점을 하나 놓을지 (= LOD0 의 정점 간격).
                           4 → 정점 1024x1024, 정점버퍼 약 50MB  (노트북 권장)
-                          2 → 정점 2048x2048, 정점버퍼 약 200MB (데스크탑)
-                          1 → 예전과 동일(4096x4096, 740MB). 쓰지 말 것.
+                          2 → 정점 2048x2048, 정점버퍼 약 200MB
+                          1 → 4096x4096, 정점버퍼 약 740MB. 가까운 지형이 높이맵·PhysX heightfield 와
+                              같은 1m 간격이 된다(12/2 변경. 4 일 때는 4m 칸 안의 굴곡이 메시에서 펴져서
+                              탱크·캐릭터가 눈에 보이는 바닥에서 뜨거나 묻혔다). VRAM 이 작은 노트북이면 2 로.
     TERRAIN_CHUNK_CELLS : 청크 한 변의 셀 수. 컬링/LOD 단위.
-                          STEP=4, CELLS=64 → 청크 하나가 월드 256칸, 총 16x16=256개
-    TERRAIN_LOD_COUNT   : LOD 단계 수. 단계마다 인덱스 간격이 2배가 된다(1,2,4,8,16)
+                          청크 정점 = (CELLS+1)^2 + 치마 4(CELLS+1) 이 16비트 인덱스(65535) 안이어야 한다.
+                          STEP=1, CELLS=128 → 청크 하나가 월드 128칸, 총 32x32=1024개
+    TERRAIN_LOD_COUNT   : LOD 단계 수. 단계별 셀 간격은 VIBuffer_Terrain.cpp 의 LOD_STRIDES (1,4,8,16,32,64)
+                          앞 단계 간격이 뒤 단계 간격을 나누어야 경계 정점이 겹친다.
     TERRAIN_SKIRT_DEPTH : LOD 경계의 틈(크랙)을 가리는 치마의 깊이(월드 단위)
 
     ※ 치마는 '이웃 청크와 LOD 가 다른 변'에만 그린다. 모든 변에 그리면 경계마다
@@ -40,9 +44,9 @@
       최대 크랙은 7.3 / 12.7 / 16.2 / 21.1 / 23.3 칸이라 24 면 충분하고도 남는다.
 ---------------------------------------------------------------------------*/
 #define TERRAIN_MAP_SIZE        4096
-#define TERRAIN_VERTEX_STEP     4
-#define TERRAIN_CHUNK_CELLS     64
-#define TERRAIN_LOD_COUNT       5
+#define TERRAIN_VERTEX_STEP     1
+#define TERRAIN_CHUNK_CELLS     128
+#define TERRAIN_LOD_COUNT       6
 #define TERRAIN_SKIRT_DEPTH     24.f
 
 

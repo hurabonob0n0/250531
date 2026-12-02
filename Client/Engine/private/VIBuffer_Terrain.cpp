@@ -17,6 +17,12 @@ namespace
     constexpr int   CHUNK_VERTS = GRID_VERTS + SKIRT_VERTS;
     constexpr int   CHUNK_WORLD = CELLS * STEP;                      /* 청크 한 변의 월드 크기 */
     constexpr int   CHUNKS_PER_SIDE = MAP / CHUNK_WORLD;
+
+    /* LOD 단계별 셀 간격 (정점 몇 칸마다 하나를 쓸지). STEP=1 이면 월드 1, 4, 8, 16, 32, 64m.
+       0 → 1 에서 2 를 건너뛰는 건 가까운 곳만 정밀하게, 조금만 멀어져도 확 줄이려는 의도.
+       앞 간격이 뒤 간격을 나누어야 거친 쪽 정점이 고운 쪽 정점의 부분집합이 되어 경계가 맞는다. */
+    constexpr int   LOD_STRIDES[TERRAIN_LOD_COUNT] = { 1, 4, 8, 16, 32, 64 };
+    constexpr int   MAX_LOD_STRIDE = LOD_STRIDES[TERRAIN_LOD_COUNT - 1];
     constexpr float HALF = MAP * 0.5f;
 
     /* 치마 정점의 시작 오프셋. 변(edge) 0:z최소 1:z최대 2:x최소 3:x최대 */
@@ -39,7 +45,8 @@ namespace
 /* 컴파일 타임에 실수를 잡는다. */
 static_assert(MAP % CHUNK_WORLD == 0, "TERRAIN_MAP_SIZE 가 청크 크기로 나누어떨어져야 한다.");
 static_assert(CHUNK_VERTS <= 65535, "청크 정점이 65535 를 넘으면 16비트 인덱스를 쓸 수 없다.");
-static_assert(CELLS % (1 << (TERRAIN_LOD_COUNT - 1)) == 0, "가장 거친 LOD 간격으로 셀 수가 나누어떨어져야 한다.");
+static_assert(CELLS % MAX_LOD_STRIDE == 0, "가장 거친 LOD 간격으로 셀 수가 나누어떨어져야 한다.");
+static_assert(sizeof(LOD_STRIDES) / sizeof(LOD_STRIDES[0]) == TERRAIN_LOD_COUNT, "LOD_STRIDES 개수와 TERRAIN_LOD_COUNT 가 같아야 한다.");
 
 CVIBuffer_Terrain::CVIBuffer_Terrain(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pCommandList) : CVIBuffer(pDevice, pCommandList) {}
 
@@ -71,21 +78,27 @@ float CVIBuffer_Terrain::Get_Terrain_Heights(float x, float z)
     if (x < -HALF || z < -HALF || x >= HALF || z >= HALF)
         return 0.f;
 
-    int LX = int(x + HALF);
-    int DZ = int(z + HALF);
+    /* 화면에 그려지는 메시(LOD0)는 STEP 샘플마다 정점을 놓는다(Make_Chunks 의 iSampleX = base + lx * STEP).
+       예전에는 1 샘플 간격으로 보간해서, 높이맵의 잔굴곡이 STEP 칸 사이에서 메시와 달라졌다
+       → 지형을 타는 물체(캐릭터 발, 카메라 바닥 검사, 폭발 위치)가 메시 위로 뜨거나 아래로 묻혔다.
+       메시와 같은 STEP 격자, 같은 대각선(i0-i2, 왼쪽 위 - 오른쪽 아래)으로 보간한다.
+       (먼 청크는 LOD 로 간격이 더 넓어지지만 LOD0 은 청크 2개 거리 안쪽이라 가까운 물체에는 이걸로 맞는다) */
+    int LX = (int(x + HALF) / STEP) * STEP;
+    int DZ = (int(z + HALF) / STEP) * STEP;
 
-    /* 예전 코드는 맵 끝에서 (DZ+1), (LX+1) 이 배열 밖을 읽었다. */
-    LX = max(0, min(MAP - 2, LX));
-    DZ = max(0, min(MAP - 2, DZ));
+    /* 맵 끝에서 (LX+STEP), (DZ+STEP) 이 범위를 넘지 않게. Get_Sample_Height 가 MAP-1 로 한 번 더 막는다 */
+    LX = max(0, min(MAP - STEP, LX));
+    DZ = max(0, min(MAP - STEP, DZ));
 
     _vector Positions[4];
-    Positions[0] = XMVectorSet(LX - HALF, Get_Sample_Height(LX, DZ + 1), DZ + 1 - HALF, 1.f);
-    Positions[1] = XMVectorSet(LX + 1 - HALF, Get_Sample_Height(LX + 1, DZ + 1), DZ + 1 - HALF, 1.f);
-    Positions[2] = XMVectorSet(LX + 1 - HALF, Get_Sample_Height(LX + 1, DZ), DZ - HALF, 1.f);
+    Positions[0] = XMVectorSet(LX - HALF, Get_Sample_Height(LX, DZ + STEP), DZ + STEP - HALF, 1.f);
+    Positions[1] = XMVectorSet(LX + STEP - HALF, Get_Sample_Height(LX + STEP, DZ + STEP), DZ + STEP - HALF, 1.f);
+    Positions[2] = XMVectorSet(LX + STEP - HALF, Get_Sample_Height(LX + STEP, DZ), DZ - HALF, 1.f);
     Positions[3] = XMVectorSet(LX - HALF, Get_Sample_Height(LX, DZ), DZ - HALF, 1.f);
 
-    float DeltaX = x - float(LX - HALF);
-    float DeltaZ = z - float(DZ - HALF);
+    /* 셀 안에서의 위치를 0~1 로 (어느 삼각형인지 고르는 데만 쓴다) */
+    float DeltaX = (x - float(LX - HALF)) / STEP;
+    float DeltaZ = (z - float(DZ - HALF)) / STEP;
 
     _vector PlaneNormal;
 
@@ -239,8 +252,9 @@ void CVIBuffer_Terrain::Build_Vertices(std::vector<VTXMESH>& Vertices)
             float fSkirtDepth = 0.f;
             for (int iEdge = 0; iEdge < 4; ++iEdge)
             {
-                for (int iStride = 2; iStride <= (1 << (TERRAIN_LOD_COUNT - 1)); iStride <<= 1)
+                for (int iLOD = 1; iLOD < TERRAIN_LOD_COUNT; ++iLOD)
                 {
+                    const int iStride = LOD_STRIDES[iLOD];
                     for (int i = 0; i + iStride <= CELLS; i += iStride)
                     {
                         const float fLeft = pChunkVtx[Skirt_Source(iEdge, i)].vPosition.y;
@@ -289,7 +303,7 @@ void CVIBuffer_Terrain::Build_Indices(std::vector<_ushort>& Indices)
 
     for (_uint iLOD = 0; iLOD < TERRAIN_LOD_COUNT; ++iLOD)
     {
-        const int iStride = 1 << iLOD;
+        const int iStride = LOD_STRIDES[iLOD];
 
         m_LODGridStart[iLOD] = _uint(Indices.size());
 
