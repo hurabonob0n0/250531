@@ -27,7 +27,7 @@
 - **품질 개선**: COM 누수 656 → 0, 정렬 · 동기화 버그, 입력 · 지형 높이 불일치 수정 (아래 문제 해결 사례)
 - **싱글플레이**: 서버 게임 규칙의 클라이언트 이식(`COfflineMatch`)과 적 AI
 
-팀원 담당: IOCP 서버와 패킷 처리(`Server/`, `ClientPacketHandler`), 로비 · 방, TODO
+팀원 담당: IOCP 서버와 패킷 처리(`Server/`, `ClientPacketHandler`), 로비 · 방
 
 ---
 
