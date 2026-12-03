@@ -81,7 +81,7 @@ flowchart LR
 - Forward와 풀스크린 루프는 둘 다 '픽셀 × 조명 전체' 루프다. 그런데도 Forward가 3배 비싼 이유는 겹쳐 그려지거나 나중에 가려질 픽셀까지 조명을 계산하기 때문이다. Deferred는 화면에 남은 픽셀만 한 번 계산한다
 - 조명 영역 경로는 조명마다 화면 사각형 안의 픽셀만 처리한다. 그래서 비용이 조명 개수가 아니라 조명이 덮는 면적의 합에 비례한다
 
-<sub>측정: PIX GPU 캡처 → Collect Timing Data, 기본 클럭 고정, 패스별 이벤트 마커. GPU TODO, 해상도 TODO. 카메라는 위에서 내려다보는 고정 시점이고, 점광원은 탱크 주변 300×300m에 반경 15~30m(고정 seed). 빌드는 Debug다(PhysX 라이브러리가 Debug용으로만 빌드돼 있어서). 대신 셰이더는 최적화해서 컴파일했고 Debug Layer는 껐다. 표의 값은 CPU 빌드 구성의 영향을 거의 받지 않는 GPU 시간이다.</sub>
+<sub>측정: PIX GPU 캡처 → Collect Timing Data, 기본 클럭 고정, 패스별 이벤트 마커. GPU NVIDIA GEFORCE RTX 4070, 해상도 1920x1080. 카메라는 위에서 내려다보는 고정 시점이고, 점광원은 탱크 주변 300×300m에 반경 15~30m(고정 seed). 빌드는 Debug다(PhysX 라이브러리가 Debug용으로만 빌드돼 있어서). 대신 셰이더는 최적화해서 컴파일했고 Debug Layer는 껐다. 표의 값은 CPU 빌드 구성의 영향을 거의 받지 않는 GPU 시간이다.</sub>
 
 ### HDR · Bloom · 톤매핑 · 감마
 
