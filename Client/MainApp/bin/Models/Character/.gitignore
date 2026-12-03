@@ -1,0 +1,4 @@
+# Mixamo assets: usable in the project, but not to be redistributed as standalone files.
+# Download them yourself (see Tools/SkinBaker/bake_character.bat) and bake locally.
+*
+!.gitignore

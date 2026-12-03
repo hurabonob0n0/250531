@@ -9,6 +9,10 @@ struct VertexIn
 {
 	float3 PosL    : POSITION;
 	float2 TexC    : TEXCOORD;
+#ifdef SKINNED
+	uint4  BoneIndices : BLENDINDEX;
+	float4 BoneWeights : BLENDWEIGHT;
+#endif
 };
 
 struct VertexOut
@@ -17,15 +21,22 @@ struct VertexOut
 	float2 TexC    : TEXCOORD;
 };
 
-VertexOut VS(VertexIn vin)
+VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID)
 {
 	VertexOut vout = (VertexOut)0.0f;
 
 	MaterialData matData = gMaterialData[gMaterialIndex];
 	
-    // Same bend as Default.hlsl, otherwise the track shadow would not match the track.
+#ifdef SKINNED
+    // The shadow has to follow the animated pose too (same skinning as Default.hlsl).
+    float3 posL = mul(float4(vin.PosL, 1.0f), SkinMatrix(vin.BoneIndices, vin.BoneWeights)).xyz;
+#else
+    // Same link movement and bend as Default.hlsl, otherwise the track shadow would not match the track.
     float3 posL = vin.PosL;
+    float3 unusedNormal = float3(0.f, 0.f, 0.f), unusedTangent = float3(0.f, 0.f, 0.f);
+    TrackLinkMove(vertexID, posL, unusedNormal, unusedTangent);
     posL.z += TrackSag(posL);
+#endif
 
     // Transform to world space.
     float4 posW = mul(float4(posL, 1.0f), gWorld);

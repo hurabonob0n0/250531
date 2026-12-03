@@ -30,6 +30,8 @@ public:
 		m_ObjConstants.TrackSagB = SagB;
 		m_ObjConstants.TrackParam = Param;
 	}
+	/* Track link movement (x = phase, y = link count, z = rig offset, w = on). Only CTank fills it in. */
+	void Set_TrackLink(const _float4& Link) { m_ObjConstants.TrackLink = Link; }
 	void Set_Pad2(_uint Pad) { m_ObjConstants.ObjPad2 = Pad; }
 
 public:

@@ -32,6 +32,11 @@ namespace Engine
 		XMFLOAT4 TrackSagB = XMFLOAT4{};   /* road wheel 5..7, w = on/off */
 		XMFLOAT4 TrackParam = XMFLOAT4{};  /* x = front wheel local x, y = rear wheel local x,
 		                                      z = top run local z, w = bottom run local z */
+
+		/* Track link movement (makes the track look like it turns). x = phase in links [0, 1),
+		   y = link count, z = first float of this track's rig in gTrackRig, w = on/off.
+		   See CTank::Update_Track_Motion and TrackLinkMove() in Shaders1/Common.hlsl. */
+		XMFLOAT4 TrackLink = XMFLOAT4{};
 	};
 
 	struct ENGINE_DLL Light

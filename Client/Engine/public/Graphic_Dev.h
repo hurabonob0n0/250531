@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "Base.h"
 
 BEGIN(Engine)
@@ -45,6 +45,13 @@ public: // For SwapChain
 	ID3D12Resource* CurrentBackBuffer() const;
 	D3D12_CPU_DESCRIPTOR_HANDLE CurrentBackBufferView() const;
 	D3D12_CPU_DESCRIPTOR_HANDLE DepthStencilView() const;
+	// 메인 깊이 버퍼 리소스 (R24G8_TYPELESS). Deferred 라이팅 패스가 SRV 로 읽는다. 평소 상태는 DEPTH_WRITE
+	ID3D12Resource* Get_DepthStencilBuffer() const { return m_DepthStencilBuffer; }
+	// 엔진 오프스크린 RT용 RTV 칸 (0 ~ RTV_ENGINE_RESERVED-1). 백버퍼 RTV 바로 뒤에 있다
+	D3D12_CPU_DESCRIPTOR_HANDLE EngineRtv(UINT slot) const;
+	// 렌더 해상도 (= 백버퍼 크기). 창 크기와는 다르다 (MainApp WM_SIZE 주석 참고)
+	UINT Get_ClientWidth() const { return static_cast<UINT>(m_ClientWidth); }
+	UINT Get_ClientHeight() const { return static_cast<UINT>(m_ClientHeight); }
 
 public: //For 
 
@@ -53,7 +60,9 @@ public: //For
 	void LogOutputDisplayModes(IDXGIOutput* output, DXGI_FORMAT format);
 
 public: //For Draw
-	void Set_BackBuffer_and_DSV();
+	// clearDepth = false: 깊이를 지우지 않는다. Deferred 의 G-Buffer 썸네일이 백버퍼 패스에서 이번 프레임 깊이를 읽기 때문
+	// (백버퍼 패스의 합성/복사/UI PSO 는 모두 깊이 테스트를 안 해서 지울 필요가 원래 없다)
+	void Set_BackBuffer_and_DSV(bool clearDepth = true);
 	void Present();
 
 private:

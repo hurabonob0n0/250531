@@ -121,11 +121,11 @@
     <Filter Include="01.DefaultObj\UI\UIDamaged">
       <UniqueIdentifier>{deb6b792-eb55-4848-8bee-54d323bffa14}</UniqueIdentifier>
     </Filter>
+    <Filter Include="01.DefaultObj\Character">
+      <UniqueIdentifier>{c4e9a3b2-7d15-4f8e-b6a0-2e9d1c5f8a47}</UniqueIdentifier>
+    </Filter>
     <Filter Include="01.DefaultObj\Drone">
       <UniqueIdentifier>{13d53018-77b1-4a38-8ed9-882fdd59e133}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Shaderfile">
-      <UniqueIdentifier>{ce8f14ab-cd8b-4c21-b068-878e6efa9294}</UniqueIdentifier>
     </Filter>
     <Filter Include="02.Camera\Camera_Drone">
       <UniqueIdentifier>{35333502-ece4-457d-a81b-84790e080fe0}</UniqueIdentifier>
@@ -185,6 +185,9 @@
     </ClInclude>
     <ClInclude Include="..\public\Client_pch.h">
       <Filter>Client_Pch</Filter>
+    </ClInclude>
+    <ClInclude Include="..\public\OfflineMatch.h">
+      <Filter>98.ForServer\PacketHandler</Filter>
     </ClInclude>
     <ClInclude Include="..\public\ClientPacketHandler.h">
       <Filter>98.ForServer\PacketHandler</Filter>
@@ -285,6 +288,9 @@
     <ClInclude Include="..\public\UIDamaged.h">
       <Filter>01.DefaultObj\UI\UIDamaged</Filter>
     </ClInclude>
+    <ClInclude Include="..\public\Character.h">
+      <Filter>01.DefaultObj\Character</Filter>
+    </ClInclude>
     <ClInclude Include="..\public\Drone.h">
       <Filter>01.DefaultObj\Drone</Filter>
     </ClInclude>
@@ -346,6 +352,9 @@
     </ClCompile>
     <ClCompile Include="..\private\Client_pch.cpp">
       <Filter>Client_Pch</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\OfflineMatch.cpp">
+      <Filter>98.ForServer\PacketHandler</Filter>
     </ClCompile>
     <ClCompile Include="..\private\ClientPacketHandler.cpp">
       <Filter>98.ForServer\PacketHandler</Filter>
@@ -437,6 +446,9 @@
     <ClCompile Include="..\private\UIKill.cpp">
       <Filter>01.DefaultObj\UI\UIDamaged</Filter>
     </ClCompile>
+    <ClCompile Include="..\private\Character.cpp">
+      <Filter>01.DefaultObj\Character</Filter>
+    </ClCompile>
     <ClCompile Include="..\private\Drone.cpp">
       <Filter>01.DefaultObj\Drone</Filter>
     </ClCompile>
@@ -487,34 +499,16 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <FxCompile Include="..\bin\Shaders\TankVS.hlsl">
-      <Filter>ShaderFiles</Filter>
-    </FxCompile>
-    <FxCompile Include="..\bin\Shaders\TankPS.hlsl">
-      <Filter>ShaderFiles</Filter>
-    </FxCompile>
     <FxCompile Include="..\bin\Shaders\Common.hlsl">
       <Filter>ShaderFiles</Filter>
     </FxCompile>
     <FxCompile Include="..\bin\Shaders\LightingUtil.hlsl">
       <Filter>ShaderFiles</Filter>
     </FxCompile>
-    <FxCompile Include="..\bin\Shaders\CommonTank.hlsl">
-      <Filter>ShaderFiles</Filter>
-    </FxCompile>
-    <FxCompile Include="..\bin\Shaders\Default.hlsl">
-      <Filter>ShaderFiles</Filter>
-    </FxCompile>
-    <FxCompile Include="..\bin\Shaders\Sky.hlsl">
-      <Filter>ShaderFiles</Filter>
-    </FxCompile>
     <FxCompile Include="..\bin\Shaders\Effect.hlsl">
       <Filter>ShaderFiles</Filter>
     </FxCompile>
     <FxCompile Include="..\bin\Shaders\UI.hlsl">
-      <Filter>ShaderFiles</Filter>
-    </FxCompile>
-    <FxCompile Include="..\bin\Shaders\Shadows.hlsl">
       <Filter>ShaderFiles</Filter>
     </FxCompile>
     <FxCompile Include="..\bin\Shaders1\Common.hlsl">
@@ -526,22 +520,22 @@
     <FxCompile Include="..\bin\Shaders1\LightingUtil.hlsl">
       <Filter>shader</Filter>
     </FxCompile>
-    <FxCompile Include="..\bin\Shaders1\ShadowDebug.hlsl">
-      <Filter>shader</Filter>
-    </FxCompile>
     <FxCompile Include="..\bin\Shaders1\Shadows.hlsl">
       <Filter>shader</Filter>
     </FxCompile>
     <FxCompile Include="..\bin\Shaders1\Sky.hlsl">
       <Filter>shader</Filter>
     </FxCompile>
-    <FxCompile Include="..\bin\ShaderFiles\LightingUtil.hlsl">
-      <Filter>Shaderfile</Filter>
-    </FxCompile>
     <FxCompile Include="..\bin\Shaders1\Default3.hlsl">
       <Filter>ShaderFiles</Filter>
     </FxCompile>
     <FxCompile Include="..\bin\Shaders1\BulletInstance.hlsl">
+      <Filter>shader</Filter>
+    </FxCompile>
+    <FxCompile Include="..\bin\Shaders1\PostProcess.hlsl">
+      <Filter>shader</Filter>
+    </FxCompile>
+    <FxCompile Include="..\bin\Shaders1\DeferredLighting.hlsl">
       <Filter>shader</Filter>
     </FxCompile>
   </ItemGroup>

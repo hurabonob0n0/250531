@@ -24,7 +24,12 @@ public:
 
 public:
     void Set_ObjectConstantBufferIndex(_uint& CBIndex);
-    void Reset_ObjectCBIndex() { UsedObjectCBIndex = 0; }
+    void Reset_ObjectCBIndex() { UsedObjectCBIndex = 0; UsedBonePaletteCount = 0; }
+
+    // Skinning (week 3): bone palettes of all characters this frame, packed back to back.
+    // Returns the first element index, or -1 when MAX_SKIN_MATRICES is used up.
+    _int Alloc_BonePalette(_uint count);
+    D3D12_GPU_VIRTUAL_ADDRESS Get_BonePaletteAddress(_uint firstIndex) const;
 
 private:
     ID3D12CommandAllocator* m_CmdListAlloc = nullptr;
@@ -35,9 +40,12 @@ public:
     CUploadBuffer<ObjectConstants>* m_ObjectCB = nullptr;
     CUploadBuffer<MaterialData>* m_MaterialCB = nullptr;
     CUploadBuffer<InstanceData>* m_InstanceCB = nullptr;
+    CUploadBuffer<Light>* m_PointLightBuffer = nullptr;    // dynamic point lights for the deferred lighting pass (MAX_POINT_LIGHTS)
+    CUploadBuffer<_float4x4>* m_BonePaletteBuffer = nullptr; // StructuredBuffer<float4x4> gBonePalette (t3, space1), MAX_SKIN_MATRICES
 
 public:
     _uint UsedObjectCBIndex = 0;
+    _uint UsedBonePaletteCount = 0;
 
 public:
     static CFrameResource* Create(ID3D12Device* device);

@@ -16,7 +16,8 @@ HRESULT CSmokeEffect::Initialize_Prototype()
 {
 	__super::Initialize_Prototype();
 
-	MD.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("SMokeEffect_D", CTexture::Create(L"../bin/Models/Effect/SmokeEffect.dds"));
+	//MD.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("SMokeEffect_D", CTexture::Create(L"../bin/Models/Effect/SmokeEffect.dds"));
+	MD.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("SMokeEffect_D", L"../bin/Models/Effect/SmokeEffect.dds");
 	MD.NormalMapIndex = 0;//m_GameInstance->Add_Texture("Effect_N", CTexture::Create(L"../bin/Models/Effect/Explode_8x8.dds"));
 	XMStoreFloat4x4(&MD.MatTransform, XMMatrixIdentity());
 
@@ -31,7 +32,7 @@ HRESULT CSmokeEffect::Initialize(void* pArg)
 
 	m_CBBindingCom = (CBBinding*)m_GameInstance->Get_Component("CBBindingCom", nullptr);
 
-	m_CBBindingCom->Set_MaterialIndex(m_GameInstance->Add_Material("EffectMat", MD));
+	m_CBBindingCom->Set_MaterialIndex(m_GameInstance->Add_Material("SmokeEffectMat", MD));
 
 	m_VIBuffer = (CVIBuffer_Quad*)m_GameInstance->Get_Component("VIBuffer_QuadCom");
 

@@ -10,9 +10,11 @@
 #include "Renderer.h"
 #include "ObjectMgr.h"
 #include "TextureMgr.h"
+#include "LightMgr.h"
 #include "MaterialMgr.h"
 #include "Random_Manager.h"
 #include "ShadowMap.h"
+#include "RenderTarget.h"
 
 BEGIN(Engine)
 
@@ -35,10 +37,15 @@ public:		//For_GraphicDev
 	ID3D12CommandQueue* Get_CommandQueue() { return m_Graphic_Dev->Get_CommandQueue(); }
 	void Execute_CommandList() { m_Graphic_Dev->Execute_CommandList(); }
 	UINT Get_CBVUAVSRVHeapSize() { return m_Graphic_Dev->Get_CBVUAVSRVHeapSize(); }
-	void Set_BackBuffer_and_DSV() { m_Graphic_Dev->Set_BackBuffer_and_DSV(); }
+	void Set_BackBuffer_and_DSV(bool clearDepth = true) { m_Graphic_Dev->Set_BackBuffer_and_DSV(clearDepth); }
+	D3D12_CPU_DESCRIPTOR_HANDLE CurrentBackBufferView() const { return m_Graphic_Dev->CurrentBackBufferView(); }
 	void Present() { m_Graphic_Dev->Present(); }
 	void OnResize() { m_Graphic_Dev->OnResize(); }
 	D3D12_CPU_DESCRIPTOR_HANDLE DepthStencilView() const { return m_Graphic_Dev->DepthStencilView(); }
+	ID3D12Resource* Get_DepthStencilBuffer() const { return m_Graphic_Dev->Get_DepthStencilBuffer(); }
+	D3D12_CPU_DESCRIPTOR_HANDLE Get_EngineRtv(UINT slot) const { return m_Graphic_Dev->EngineRtv(slot); }
+	UINT Get_ClientWidth() const { return m_Graphic_Dev->Get_ClientWidth(); }
+	UINT Get_ClientHeight() const { return m_Graphic_Dev->Get_ClientHeight(); }
 	void Set_ViewPort_and_ScissorRect() { m_Graphic_Dev->Set_ViewPort_and_ScissorRect(); }
 	UINT						Get_DSVSize() { return m_Graphic_Dev->Get_DSVSize(); }
 
@@ -99,10 +106,26 @@ public: //For TextureMgr
 	int Add_Texture(string texname, CTexture* texInstance, CTextureMgr::TEXTURETYPE TT = CTextureMgr::TT_TEXTURE2D) {
 		return m_TextureMgr->Add_Texture(texname, texInstance, TT);
 	}
+	int Add_Texture(string texname, const wchar_t* Filename, CTextureMgr::TEXTURETYPE TT = CTextureMgr::TT_TEXTURE2D) {
+		return m_TextureMgr->Add_Texture(texname, Filename, TT);
+	}
 	ID3D12DescriptorHeap* Get_SRVDescriptorHeap() { return m_TextureMgr->Get_DescriptorHeap(); }
 	void Set_DescriptorHeap() { m_TextureMgr->Set_DescriptorHeap(); }
 	void Add_ShadowMap(ID3D12Resource** Resource) { m_TextureMgr->Add_ShadowMap(Resource); }
 	CD3DX12_CPU_DESCRIPTOR_HANDLE Get_CPUSRVDescriptorHeap() { return m_TextureMgr->Get_CPUSRVDescriptorHeap(); }
+	// SRV heap regions (Engine_Config.h): engine-only slots, texture table start, one texture
+	CD3DX12_CPU_DESCRIPTOR_HANDLE Get_EngineSrvCpuHandle(_uint slot) const { return m_TextureMgr->Get_EngineSrvCpuHandle(slot); }
+	CD3DX12_GPU_DESCRIPTOR_HANDLE Get_EngineSrvGpuHandle(_uint slot) const { return m_TextureMgr->Get_EngineSrvGpuHandle(slot); }
+	CD3DX12_GPU_DESCRIPTOR_HANDLE Get_TextureTableGpuHandle() const { return m_TextureMgr->Get_TextureTableGpuHandle(); }
+	CD3DX12_GPU_DESCRIPTOR_HANDLE Get_TextureGpuHandle(_uint texIndex) const { return m_TextureMgr->Get_TextureGpuHandle(texIndex); }
+	_uint Find_Texture(const string& texname) const { return m_TextureMgr->Find_Texture(texname); }	// 0 (pink) if not found
+
+public: //For LightMgr (dynamic point lights: muzzle flash, explosion ...)
+	void Add_PointLight(const CLightMgr::POINTLIGHT_DESC& desc) { m_LightMgr->Add_PointLight(desc); }
+	UINT Get_PointLightCount() const { return m_LightMgr->Get_Count(); }
+	void Remove_PointLightGroup(int group) { m_LightMgr->Remove_Group(group); }
+	UINT Get_PointLightGroupCount(int group) const { return m_LightMgr->Get_GroupCount(group); }
+	const wchar_t* Get_RenderPathName() const { return CRenderer::Get_RenderPathName(); }
 
 public: //For PSOMgr
 	ID3D12PipelineState* GetPSO(const string& PSOName) const { return m_PSOMgr->Get(PSOName); }
@@ -152,6 +175,14 @@ public:
 public:
 	void Release_Engine();
 
+public:	/* Tank track rig (link paths + per-vertex anchors) read by TrackLinkMove() in Common.hlsl.
+	   One shared buffer for every tank; DefaultRS slot 11. */
+	HRESULT Create_TrackRigBuffer(const void* pData, UINT64 iByteSize);
+	D3D12_GPU_VIRTUAL_ADDRESS Get_TrackRigAddress() const { return m_pTrackRigBuffer ? m_pTrackRigBuffer->GetGPUVirtualAddress() : 0; }
+private:
+	ID3D12Resource*			m_pTrackRigBuffer = nullptr;
+	ID3D12Resource*			m_pTrackRigUpload = nullptr;	/* kept until shutdown: the copy is recorded on the init command list */
+
 
 private:
 	CGraphic_Dev*			m_Graphic_Dev;
@@ -169,6 +200,12 @@ private:
 
 public:
 	CShadowMap*				m_ShadowMap;
+	CRenderTarget*			m_HDRTarget = nullptr;	// HDR scene RT (HDR_FORMAT, RTV_SLOT_HDR / SRV_SLOT_HDR). Bloom step 1
+	// Bloom ping-pong RTs at half resolution. [0] = A (bright pass output, final blurred bloom), [1] = B (blur temp)
+	CRenderTarget*			m_BloomTarget[2] = { nullptr, nullptr };
+	// Deferred G-Buffer: [0] albedo, [1] normal, [2] material, [3] emissive (Engine_Config.h GBUFFER_*)
+	CRenderTarget*			m_GBuffer[GBUFFER_COUNT] = { nullptr, nullptr, nullptr, nullptr };
+	CLightMgr*				m_LightMgr = nullptr;	// dynamic point lights, uploaded every frame by CRenderer (deferred lighting pass)
 };
 
 END

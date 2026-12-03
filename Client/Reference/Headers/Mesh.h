@@ -48,6 +48,8 @@ public:
 	void Set_TrackSag(const _float4& SagA, const _float4& SagB, const _float4& Param) {
 		m_TrackSagA = SagA; m_TrackSagB = SagB; m_TrackParam = Param;
 	}
+	/* Track link movement. Zero w = off (default). */
+	void Set_TrackLink(const _float4& Link) { m_TrackLink = Link; }
 
 public:
 	char				m_szName[MAX_PATH] = "";
@@ -59,6 +61,7 @@ private:
 	_float4				m_TrackSagA = {};
 	_float4				m_TrackSagB = {};
 	_float4				m_TrackParam = {};
+	_float4				m_TrackLink = {};
 
 private:
 #if USE_ASSIMP_BAKE

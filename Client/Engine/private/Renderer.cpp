@@ -1,7 +1,60 @@
-#include "Renderer.h"
+﻿#include "Renderer.h"
 #include "RenderObject.h"
 #include "GameInstance.h"
 #include "FrameResourceMgr.h"
+
+static int DebugMode = 0;
+
+// Bloom 디버그/조절 (Engine_Config.h BLOOM_THRESHOLD_DEFAULT)
+//   위/아래 화살표 : bright pass 임계값 ±0.05
+//   B             : 화면 보기 순환 0 = 최종 씬, 1 = bright pass 결과(블러 안 함), 2 = 블러까지 끝난 Bloom
+//   PageUp/PageDown : Bloom 강도 ±0.1 (0 이면 Bloom 끔 → on/off 비교 스크린샷용)
+//   N             : 톤매핑 모드 순환 0 없음(saturate), 1 Reinhard, 2 ACES
+static float BloomThreshold = BLOOM_THRESHOLD_DEFAULT;
+static int   BloomDebugView = 0;
+static float BloomIntensity = BLOOM_INTENSITY_DEFAULT;
+static int   TonemapMode    = TONEMAP_MODE_DEFAULT;
+
+// 렌더 경로 (L 키 순환). Engine_Config.h RENDER_PATH_DEFAULT
+//   0 Forward, 1 Deferred (점광원 풀스크린 루프), 2 Deferred (점광원 화면 영역만)
+enum RENDER_PATH { RP_FORWARD, RP_DEFERRED_FULLSCREEN, RP_DEFERRED_VOLUME, RP_END };
+static int   RenderPath     = RENDER_PATH_DEFAULT;
+
+static const wchar_t* RenderPathNames[RP_END] = { L"Forward", L"Deferred (fullscreen loop)", L"Deferred (light rect)" };
+
+// 창 제목 표시용 (CMainApp::CalculateFrameStats)
+const wchar_t* CRenderer::Get_RenderPathName()
+{
+    return RenderPathNames[RenderPath];
+}
+
+// G-Buffer 썸네일 (H 키). Deferred 경로에서만 그린다 (Forward 는 G-Buffer 를 안 채운다)
+static bool  ShowGBufferThumbnails = true;
+static bool  HideUI = false;           // F9 : UI(조준선, 체력바, 나침반) 숨기기. 스크린샷·영상 촬영용
+static const int GBUFFER_THUMBNAIL_COUNT = 5;   // 알베도, 노멀, 광택, 발광, 깊이
+
+// 이번 프레임 점광원 개수 (Render() 시작에서 CLightMgr 가 FrameResource 버퍼에 올린 수)
+static UINT  PointLightCount = 0;
+
+// 상태 콘솔 아래에 게임 쪽이 덧붙이는 줄 (CRenderer::Set_StatusExtraLines)
+static std::wstring s_StatusExtraLines;
+
+// PIX 이벤트 (패스별 GPU 시간 측정용). WinPixEventRuntime 없이 커맨드 리스트의 BeginEvent/EndEvent 를 직접 쓴다
+// metadata 0 = 유니코드 문자열 (PIX 의 옛 방식 형식). PIX 타임라인에 이름 붙은 구간으로 보인다
+static void BeginGpuEvent(ID3D12GraphicsCommandList* pCommandList, const wchar_t* name)
+{
+    pCommandList->BeginEvent(0, name, static_cast<UINT>((wcslen(name) + 1) * sizeof(wchar_t)));
+}
+static void EndGpuEvent(ID3D12GraphicsCommandList* pCommandList)
+{
+    pCommandList->EndEvent();
+}
+struct CScopedGpuEvent
+{
+    ID3D12GraphicsCommandList* m_pCommandList;
+    CScopedGpuEvent(ID3D12GraphicsCommandList* pCommandList, const wchar_t* name) : m_pCommandList(pCommandList) { BeginGpuEvent(pCommandList, name); }
+    ~CScopedGpuEvent() { EndGpuEvent(m_pCommandList); }
+};
 
 CRenderer::CRenderer(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pCommandList, class CGameInstance* pGameInstance) : CComponent(pDevice, pCommandList)
 {
@@ -51,6 +104,11 @@ void CRenderer::ResetRenderObjects()
         Safe_Release(pRenderObject);
     }
     m_vRenderObjects[RG_BULLETPATH].clear();
+
+    for (auto& pRenderObject : m_vRenderObjects[RG_SKINNED]) {
+        Safe_Release(pRenderObject);
+    }
+    m_vRenderObjects[RG_SKINNED].clear();
 }
 
 void CRenderer::ChangePSO(const string& PSOName)
@@ -76,6 +134,7 @@ HRESULT CRenderer::Initialize_Prototype()
 HRESULT CRenderer::Initialize(void* pArg)
 {
     __super::Initialize(pArg);
+    
     return S_OK;
 }
 
@@ -83,10 +142,11 @@ void CRenderer::Render()
 {
 #pragma region ShadowPass
     m_GameInstance->Reset_CommandList_and_Allocator(m_GameInstance->GetPSO("ShadowPSO"));
+    BeginGpuEvent(m_CommandList, L"Shadow");
     m_GameInstance->Set_DescriptorHeap();
     m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("DefaultRS"));
     m_GameInstance->Set_CurrentFramePBMats(1);
-    m_CommandList->SetGraphicsRootDescriptorTable(5, m_GameInstance->Get_SRVDescriptorHeap()->GetGPUDescriptorHandleForHeapStart());
+    m_CommandList->SetGraphicsRootDescriptorTable(5, m_GameInstance->Get_TextureTableGpuHandle());	// gTextureMaps[0] = 힙 SRV_ENGINE_RESERVED 칸
     //m_GameInstance->Set_ViewPort_and_ScissorRect();
     m_CommandList->RSSetViewports(1, &m_GameInstance->m_ShadowMap->mViewport);
     m_CommandList->RSSetScissorRects(1, &m_GameInstance->m_ShadowMap->mScissorRect);
@@ -95,41 +155,128 @@ void CRenderer::Render()
     m_CommandList->ClearDepthStencilView(m_GameInstance->m_ShadowMap->mhCpuDsv,
         D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
     m_CommandList->OMSetRenderTargets(0, nullptr, false, &m_GameInstance->m_ShadowMap->mhCpuDsv);
+    // slot 10 본 팔레트: 캐릭터가 Render() 에서 자기 구간 주소로 바꿔 건다. 여기서는 비어 있지 않게 버퍼 시작만 걸어 둔다
+    m_CommandList->SetGraphicsRootShaderResourceView(10, m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0));
+    Bind_TrackRig();
     m_GameInstance->Set_ShadowPass(true);
     Render_NonBlend();
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowSkinnedPSO"));   // 스키닝 캐릭터도 그림자를 드리운다
+    Render_Skinned();
     m_GameInstance->Set_ShadowPass(false);
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_GameInstance->m_ShadowMap->m_Resource,
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_GENERIC_READ));
+    EndGpuEvent(m_CommandList);
 #pragma endregion ShadowPass
 
     --PassNum;
 
 #pragma region Normal Pass
     //m_GameInstance->Reset_CommandList_and_Allocator(m_GameInstance->GetPSO("SkyPSO"));
-    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SkyPSO"));
-    m_GameInstance->Set_BackBuffer_and_DSV();
+    // [수정 전] 메인 패스를 백버퍼에 바로 그렸다
+    //m_GameInstance->Set_BackBuffer_and_DSV();
+
+    Handle_DebugKeys();
+    Update_StatusConsole();
     m_GameInstance->Set_DescriptorHeap();
-    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("DefaultRS"));
-    m_GameInstance->Set_CurrentFramePBMats(0);
-    m_CommandList->SetGraphicsRootDescriptorTable(4, m_GameInstance->m_ShadowMap->mhGpuSrv);
-    m_CommandList->SetGraphicsRootDescriptorTable(5, m_GameInstance->Get_SRVDescriptorHeap()->GetGPUDescriptorHandleForHeapStart());
 
-    Render_Priority();
-    
-    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("PosNorPSO"));
+    // 0) 점광원을 이번 프레임 FrameResource 버퍼에 올린다 (Forward 는 DefaultRS slot 9, Deferred 는 라이팅 RS slot 7 로 같은 버퍼를 읽는다)
+    //    프레임 리소스마다 버퍼가 따로라 GPU 가 아직 읽고 있는 이전 프레임 버퍼를 덮어쓰지 않는다
+    PointLightCount = m_GameInstance->m_LightMgr->Upload(m_GameInstance->Get_Current_FrameResource()->m_PointLightBuffer, MAX_POINT_LIGHTS);
 
-    Render_NonLight();
+    // 1) 씬을 HDR RT 에 그린다. 끝나면 HDR RT 는 RENDER_TARGET 상태
+    //    L 키로 렌더 경로 순환 (같은 화면이 나와야 정상. 조명 수별 비교 측정용)
+    CRenderTarget* pHDR = m_GameInstance->m_HDRTarget;
+    if (RenderPath == RP_FORWARD)
+        Render_Scene_Forward();
+    else
+        Render_Scene_Deferred();
 
-    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("DefaultPSO"));
+    BeginGpuEvent(m_CommandList, L"PostProcess (Bloom + Tonemap)");
 
-    Render_NonBlend();
+    // 2) HDR RT 를 다 그렸으니 셰이더가 읽을 수 있는 상태로 (RENDER_TARGET → PIXEL_SHADER_RESOURCE)
+    pHDR->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
-    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("EffectPSO"));
-    Render_Blend();
+    // 2-1) Bloom bright pass: HDR(전체 해상도) → Bloom A(절반 해상도), 임계값 넘는 밝기만
+    //      PostProcessRS 로 바꾸면 DefaultRS 바인딩은 무효가 된다 (UI 앞에서 다시 건다)
+    CRenderTarget* pBloomA = m_GameInstance->m_BloomTarget[0];
+    pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    pBloomA->Bind_as_Output(m_CommandList);     // 뷰포트/시저 = 절반 해상도, DSV 없음
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BrightPassPSO"));
+    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("PostProcessRS"));
+    m_CommandList->SetGraphicsRootDescriptorTable(0, pHDR->Get_SRV());
+    const float brightParams[4] = { BloomThreshold, 0.f, 0.f, 0.f };
+    m_CommandList->SetGraphicsRoot32BitConstants(1, 4, brightParams, 0);
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_CommandList->DrawInstanced(3, 1, 0, 0);    // 화면 전체를 덮으므로 Clear 불필요
+    pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
-    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BulletPathPSO"));
-    Render_BulletPath();
+    // 2-2) 분리형 가우시안 핑퐁: 가로 A → B, 세로 B → A. 최종 Bloom 은 A 에 남는다
+    //      읽는 RT 는 PIXEL_SHADER_RESOURCE, 쓰는 RT 는 RENDER_TARGET. 같은 RT 를 읽으면서 쓸 수는 없어서 2장이 필요
+    //      B 키 보기 1(bright pass 결과)에서는 블러를 건너뛴다
+    CRenderTarget* pBloomB = m_GameInstance->m_BloomTarget[1];
+    if (BloomDebugView != 1)
+    {
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BlurPSO"));   // RS 는 PostProcessRS 그대로
+        const float texelW = 1.0f / static_cast<float>(pBloomA->Get_Width());
+        const float texelH = 1.0f / static_cast<float>(pBloomA->Get_Height());
 
+        for (int i = 0; i < BLOOM_BLUR_ITERATIONS; ++i)
+        {
+            // 가로: A 읽기 → B 쓰기
+            pBloomB->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            pBloomB->Bind_as_Output(m_CommandList);
+            m_CommandList->SetGraphicsRootDescriptorTable(0, pBloomA->Get_SRV());
+            const float horizontal[4] = { texelW, 0.f, 0.f, 0.f };
+            m_CommandList->SetGraphicsRoot32BitConstants(1, 4, horizontal, 0);
+            m_CommandList->DrawInstanced(3, 1, 0, 0);
+            pBloomB->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+            // 세로: B 읽기 → A 쓰기
+            pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            pBloomA->Bind_as_Output(m_CommandList);
+            m_CommandList->SetGraphicsRootDescriptorTable(0, pBloomB->Get_SRV());
+            const float vertical[4] = { 0.f, texelH, 0.f, 0.f };
+            m_CommandList->SetGraphicsRoot32BitConstants(1, 4, vertical, 0);
+            m_CommandList->DrawInstanced(3, 1, 0, 0);
+            pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        }
+    }
+
+    // 3) 백버퍼로 전환 (PRESENT → RENDER_TARGET, 클리어, 백버퍼 + 메인 DSV 바인딩)
+    //    복사 패스가 화면 전체를 덮으므로 백버퍼 클리어는 사실상 필요 없지만 기존 함수를 그대로 쓴다
+    //    깊이는 지우지 않는다: G-Buffer 썸네일이 이번 프레임 깊이를 읽는다 (이 뒤 패스는 전부 깊이 테스트를 안 한다)
+    m_GameInstance->Set_BackBuffer_and_DSV(false);
+
+    // 4) 최종 합성: HDR + Bloom → 노출 → 톤매핑 → 백버퍼 (R8G8B8A8_UNORM, 0~1)
+    //    HDR(R16G16B16A16_FLOAT)과 백버퍼는 포맷이 달라 CopyResource 를 못 쓴다 → 셰이더로 그린다
+    //    Set_BackBuffer_and_DSV 가 뷰포트를 화면 크기로 되돌려 둔 상태
+    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("PostProcessRS"));
+    m_CommandList->SetGraphicsRootDescriptorTable(0, pHDR->Get_SRV());       // t0 씬
+    m_CommandList->SetGraphicsRootDescriptorTable(2, pBloomA->Get_SRV());    // t1 Bloom (절반 해상도, 선형 샘플로 늘림)
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+    if (BloomDebugView == 0)
+    {
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("CompositePSO"));
+        const float compositeParams[4] = { BloomIntensity, TONEMAP_EXPOSURE, static_cast<float>(TonemapMode), 0.f };
+        m_CommandList->SetGraphicsRoot32BitConstants(1, 4, compositeParams, 0);
+    }
+    else
+    {
+        // B 키 디버그 보기: Bloom A 를 톤매핑 없이 그대로 화면 크기로 늘려 그린다
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("CopyToBackBufferPSO"));
+        m_CommandList->SetGraphicsRootDescriptorTable(0, pBloomA->Get_SRV());
+    }
+    m_CommandList->DrawInstanced(3, 1, 0, 0);
+    EndGpuEvent(m_CommandList);
+
+    // 4-1) G-Buffer 썸네일 (H 키, Deferred 경로만)
+    if (ShowGBufferThumbnails && RenderPath != RP_FORWARD)
+        Render_GBufferThumbnails();
+
+    // 5) UI 는 톤매핑 영향을 받지 않게 백버퍼에 직접 그린다
+    //    루트시그니처를 바꾸면 이전 바인딩이 전부 무효가 되므로 DefaultRS 를 다시 바인딩한다
+    Bind_DefaultRS_for_MainPass();
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("UIPSO"));
     Render_UI();
     
@@ -138,6 +285,409 @@ void CRenderer::Render()
     PassNum = 2;
 
 #pragma endregion Normal Pass
+}
+
+// 메인 패스(씬, UI)가 쓰는 DefaultRS 와 패스 공통 바인딩
+// SetGraphicsRootSignature 를 다시 부르면 루트 인자가 전부 초기화되므로, RS 를 바꿨다 돌아올 때마다 같이 다시 건다
+void CRenderer::Bind_DefaultRS_for_MainPass()
+{
+    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("DefaultRS"));
+    m_GameInstance->Set_CurrentFramePBMats(0);                                                      // slot 1 PassCB(메인 카메라), slot 2 머티리얼
+    m_CommandList->SetGraphicsRootDescriptorTable(4, m_GameInstance->m_ShadowMap->mhGpuSrv);        // slot 4 그림자맵
+    m_CommandList->SetGraphicsRootDescriptorTable(5, m_GameInstance->Get_TextureTableGpuHandle());  // slot 5 gTextureMaps[0] = 힙 SRV_ENGINE_RESERVED 칸
+    m_CommandList->SetGraphicsRoot32BitConstant(7, DebugMode, 0);                                    // slot 7 디버그 모드
+    // slot 8, 9 점광원 (Forward 의 Default/PosNor PS 만 읽는다). Deferred 경로에서는 0 개로 둬서 G-Buffer 패스가 계산하지 않게
+    const UINT forwardPointLights = (RenderPath == RP_FORWARD) ? PointLightCount : 0;
+    m_CommandList->SetGraphicsRoot32BitConstant(8, forwardPointLights, 0);
+    m_CommandList->SetGraphicsRootShaderResourceView(9, m_GameInstance->Get_Current_FrameResource()->m_PointLightBuffer->Resource()->GetGPUVirtualAddress());
+    // slot 10 본 팔레트 (스키닝 캐릭터가 Render() 에서 자기 구간으로 다시 건다)
+    m_CommandList->SetGraphicsRootShaderResourceView(10, m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0));
+    Bind_TrackRig();
+}
+
+// slot 11 궤도 리그 (탱크 궤도 링크 이동, Common.hlsl 의 TrackLinkMove). 모든 탱크가 같은 버퍼를 쓴다
+// 리그 파일이 없어서 버퍼가 없으면 셰이더가 읽지 않지만(gTrackLink.w = 0), 루트 SRV 를 빈 주소로 두지 않으려고 아무 버퍼나 건다
+void CRenderer::Bind_TrackRig()
+{
+    D3D12_GPU_VIRTUAL_ADDRESS rig = m_GameInstance->Get_TrackRigAddress();
+    if (rig == 0)
+        rig = m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0);
+    m_CommandList->SetGraphicsRootShaderResourceView(11, rig);
+}
+
+// 디버그/조절 키. 프레임마다 Render() 시작에서 한 번
+void CRenderer::Handle_DebugKeys()
+{
+    // L : 렌더 경로 순환 Forward → Deferred(풀스크린) → Deferred(조명 영역)
+    if (m_GameInstance->Key_Down('L'))
+    {
+        RenderPath = (RenderPath + 1) % RP_END;
+        static const wchar_t* names[RP_END] = { L"Forward", L"Deferred (point lights: fullscreen loop)", L"Deferred (point lights: screen rect per light)" };
+        wchar_t msg[96];
+        swprintf_s(msg, L"[Render] %s, point lights = %u\n", names[RenderPath], m_GameInstance->Get_PointLightCount());
+        OutputDebugStringW(msg);
+    }
+    const bool UseDeferred = (RenderPath != RP_FORWARD);
+
+    // H : G-Buffer 썸네일 켜기/끄기
+    if (m_GameInstance->Key_Down('H'))
+        ShowGBufferThumbnails = !ShowGBufferThumbnails;
+
+    if (m_GameInstance->Key_Down(VK_F9))
+        HideUI = !HideUI;
+
+    // 오른쪽 화살표 : 디버그 보기 순환
+    //   Forward  0 조명, 1 노멀, 2 그림자
+    //   Deferred 0 조명, 1 노멀, 2 그림자, 3 알베도, 4 광택(shininess), 5 발광, 6 깊이  (G-Buffer 시각화)
+    const int maxDebugMode = UseDeferred ? 6 : 2;
+    if (m_GameInstance->Key_Down(VK_RIGHT))
+    {
+        DebugMode += 1;
+        if (DebugMode > maxDebugMode)
+            DebugMode = 0;
+        static const wchar_t* names[7] = { L"lit", L"normal", L"shadow", L"albedo", L"shininess", L"emissive", L"depth" };
+        wchar_t msg[64];
+        swprintf_s(msg, L"[Debug] view %d = %s\n", DebugMode, names[DebugMode]);
+        OutputDebugStringW(msg);
+    }
+    if (DebugMode > maxDebugMode)   // Deferred 에서 3 이상 보다가 Forward 로 바꾼 경우
+        DebugMode = 0;
+
+    if (m_GameInstance->Key_Down('B'))
+        BloomDebugView = (BloomDebugView + 1) % 3;
+    if (m_GameInstance->Key_Down(VK_UP) || m_GameInstance->Key_Down(VK_DOWN))
+    {
+        BloomThreshold += m_GameInstance->Key_Down(VK_UP) ? 0.05f : -0.05f;
+        if (BloomThreshold < 0.0f)
+            BloomThreshold = 0.0f;
+        wchar_t msg[64];
+        swprintf_s(msg, L"[Bloom] threshold = %.2f\n", BloomThreshold);
+        OutputDebugStringW(msg);
+    }
+    if (m_GameInstance->Key_Down(VK_PRIOR) || m_GameInstance->Key_Down(VK_NEXT))
+    {
+        BloomIntensity += m_GameInstance->Key_Down(VK_PRIOR) ? 0.1f : -0.1f;
+        if (BloomIntensity < 0.0f)
+            BloomIntensity = 0.0f;
+        wchar_t msg[64];
+        swprintf_s(msg, L"[Bloom] intensity = %.1f\n", BloomIntensity);
+        OutputDebugStringW(msg);
+    }
+    if (m_GameInstance->Key_Down('N'))
+    {
+        TonemapMode = (TonemapMode + 1) % 3;
+        static const wchar_t* names[3] = { L"none (saturate)", L"Reinhard", L"ACES" };
+        wchar_t msg[64];
+        swprintf_s(msg, L"[Tonemap] %s\n", names[TonemapMode]);
+        OutputDebugStringW(msg);
+    }
+}
+
+// [Forward] 물체를 그리면서 조명까지 계산한다 (Default.hlsl PS 가 그림자, 노멀맵, 조명, 반사를 한 번에)
+void CRenderer::Render_Scene_Forward()
+{
+    CScopedGpuEvent gpuEvent(m_CommandList, L"Forward Scene");
+    CRenderTarget* pHDR = m_GameInstance->m_HDRTarget;
+    pHDR->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    m_GameInstance->Set_ViewPort_and_ScissorRect();    // 그림자 패스가 바꿔 둔 뷰포트를 화면 크기로 되돌림
+    pHDR->Clear(m_CommandList);
+    D3D12_CPU_DESCRIPTOR_HANDLE hdrRtv = pHDR->Get_RTV();
+    D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_GameInstance->DepthStencilView();
+    m_CommandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
+    m_CommandList->OMSetRenderTargets(1, &hdrRtv, true, &dsv);
+
+    Bind_DefaultRS_for_MainPass();
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SkyPSO"));
+    Render_Priority();      // 카메라가 스카이를 그리면서 slot 3 에 큐브맵을 건다 (DefaultPS 반사가 이걸 쓴다)
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("PosNorPSO"));
+    Render_NonLight();
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("DefaultPSO"));
+    Render_NonBlend();
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SkinnedPSO"));
+    Render_Skinned();
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("EffectPSO"));
+    Render_Blend();
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BulletPathPSO"));
+    Render_BulletPath();
+}
+
+// [Deferred]
+//   (1) 기하 패스  : 불투명 물체 → G-Buffer 4장 + 깊이. 조명 계산 없음
+//   (2) 라이팅 패스: 풀스크린 삼각형. 픽셀마다 G-Buffer 를 읽고 깊이로 월드 위치를 복원해 조명 → HDR RT
+//   (3) Forward    : 스카이, 반투명(Effect/Ping/BulletPath)을 HDR RT 위에 그대로 그린다
+//                    반투명은 G-Buffer 에 담을 수 없다 (픽셀당 표면 하나뿐이라)
+void CRenderer::Render_Scene_Deferred()
+{
+    CRenderTarget* pHDR = m_GameInstance->m_HDRTarget;
+    CRenderTarget** ppGBuffer = m_GameInstance->m_GBuffer;
+    ID3D12Resource* pDepth = m_GameInstance->Get_DepthStencilBuffer();
+    D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_GameInstance->DepthStencilView();
+
+    // (1) 기하 패스 -------------------------------------------------------------
+    // G-Buffer 는 Clear 하지 않는다: 하늘(깊이 1) 픽셀은 라이팅 패스가 안 읽고, 나머지는 여기서 전부 덮어쓴다
+    D3D12_CPU_DESCRIPTOR_HANDLE gbufferRtv[GBUFFER_COUNT];
+    for (int i = 0; i < GBUFFER_COUNT; ++i)
+    {
+        ppGBuffer[i]->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        gbufferRtv[i] = ppGBuffer[i]->Get_RTV();
+    }
+    BeginGpuEvent(m_CommandList, L"Deferred G-Buffer");
+    m_GameInstance->Set_ViewPort_and_ScissorRect();
+    m_CommandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
+    // RTV 4개 = PS 의 SV_Target0~3. 칸이 연속이 아니어도 되게 배열로 넘긴다 (RTsSingleHandleToDescriptorRange = FALSE)
+    m_CommandList->OMSetRenderTargets(GBUFFER_COUNT, gbufferRtv, FALSE, &dsv);
+
+    Bind_DefaultRS_for_MainPass();
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferPosNorPSO"));
+    Render_NonLight();
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferPSO"));
+    Render_NonBlend();
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferSkinnedPSO"));
+    Render_Skinned();
+    EndGpuEvent(m_CommandList);
+
+    // (2) 라이팅 패스 -----------------------------------------------------------
+    // G-Buffer 와 깊이를 셰이더가 읽을 수 있게. 깊이는 DSV 로 묶은 채로 SRV 로 읽을 수 없어서 출력은 HDR RT 하나만 묶는다
+    for (int i = 0; i < GBUFFER_COUNT; ++i)
+        ppGBuffer[i]->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
+        D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+
+    BeginGpuEvent(m_CommandList, L"Deferred Lighting (directional)");
+    pHDR->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    pHDR->Bind_as_Output(m_CommandList);    // 화면 전체를 덮어쓰므로 Clear 불필요
+
+    // 큐브맵(반사용): Forward 에서는 카메라가 스카이를 그리며 slot 3 에 걸어 줬지만, 라이팅은 스카이보다 먼저라 직접 찾는다
+    static const _uint skyTexIndex = m_GameInstance->Find_Texture("SkyBox");
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("DeferredLightingPSO"));
+    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("DeferredLightingRS"));
+    m_CommandList->SetGraphicsRootDescriptorTable(0, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_GBUFFER0));   // t0~t4 space2
+    m_GameInstance->Set_CurrentFramePBMats(0);                                                                      // slot 1 PassCB, slot 2 머티리얼
+    m_CommandList->SetGraphicsRootDescriptorTable(3, m_GameInstance->Get_TextureGpuHandle(skyTexIndex));          // t0 큐브맵
+    m_CommandList->SetGraphicsRootDescriptorTable(4, m_GameInstance->m_ShadowMap->mhGpuSrv);                       // t1 그림자맵
+    m_CommandList->SetGraphicsRoot32BitConstant(5, DebugMode, 0);                                                   // b2 디버그 보기
+
+    // 동적 점광원 (Render() 시작에서 업로드한 버퍼)
+    //   경로 1: 이 풀스크린 패스 안에서 모든 픽셀이 모든 점광원을 돈다 → b3 = 개수
+    //   경로 2: 여기서는 0 개, 아래 영역 패스에서 점광원마다 덮는 사각형만 그린다
+    CFrameResource* pFrame = m_GameInstance->Get_Current_FrameResource();
+    const UINT fullscreenPointLights = (RenderPath == RP_DEFERRED_FULLSCREEN) ? PointLightCount : 0;
+    m_CommandList->SetGraphicsRoot32BitConstant(6, fullscreenPointLights, 0);                                       // b3 점광원 개수
+    m_CommandList->SetGraphicsRootShaderResourceView(7, pFrame->m_PointLightBuffer->Resource()->GetGPUVirtualAddress()); // t2 space1
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_CommandList->DrawInstanced(3, 1, 0, 0);
+    EndGpuEvent(m_CommandList);
+
+    // (2-1) 점광원 영역 패스: 점광원 하나 = 인스턴스 하나 = 화면 사각형(삼각형 2개)
+    //       VS 가 조명 구(위치, 반경)를 화면에 투영한 사각형을 만들고, PS 는 그 안의 픽셀만 계산해 HDR RT 에 더한다(가산 블렌딩)
+    //       RS 는 그대로라 바인딩도 그대로. PSO 만 바꾼다
+    if (RenderPath == RP_DEFERRED_VOLUME && PointLightCount > 0 && DebugMode == 0)
+    {
+        CScopedGpuEvent gpuEvent(m_CommandList, L"Deferred Point Lights (screen rect)");
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("DeferredPointLightPSO"));
+        m_CommandList->DrawInstanced(6, PointLightCount, 0, 0);
+    }
+
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE));
+
+    // (3) Forward: 스카이 + 반투명 ----------------------------------------------
+    CScopedGpuEvent gpuEvent(m_CommandList, L"Sky + Transparent (forward)");
+    // 기하 패스가 남긴 깊이를 그대로 쓴다 → 스카이(LESS_EQUAL, 깊이 1)는 아무것도 안 그려진 픽셀에만, 반투명은 불투명 물체 뒤에서 가려진다
+    D3D12_CPU_DESCRIPTOR_HANDLE hdrRtv = pHDR->Get_RTV();
+    m_CommandList->OMSetRenderTargets(1, &hdrRtv, true, &dsv);
+    Bind_DefaultRS_for_MainPass();          // 라이팅 RS 로 바꿨으니 DefaultRS 바인딩을 다시
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SkyPSO"));
+    Render_Priority();
+
+    if (DebugMode == 0)     // G-Buffer 시각화 중에는 반투명을 빼서 G-Buffer 만 보이게
+    {
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("EffectPSO"));
+        Render_Blend();
+
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BulletPathPSO"));
+        Render_BulletPath();
+    }
+    else
+    {
+        // 그리지 않아도 목록은 비워야 한다 (참조 해제)
+        for (auto& pGameObject : m_vRenderObjects[RG_BLEND])
+            Safe_Release(pGameObject);
+        m_vRenderObjects[RG_BLEND].clear();
+        for (auto& pGameObject : m_vRenderObjects[RG_BULLETPATH])
+            Safe_Release(pGameObject);
+        m_vRenderObjects[RG_BULLETPATH].clear();
+    }
+}
+
+// G-Buffer 썸네일: 백버퍼 왼쪽 위에 알베도 | 노멀 | 광택 | 발광 | 깊이 를 화면 1/8 크기로 차례대로
+// 썸네일마다 뷰포트를 바꿔 풀스크린 삼각형을 그린다 → 같은 셰이더가 뷰포트 크기에 맞춰 줄어든 G-Buffer 를 그린다
+void CRenderer::Render_GBufferThumbnails()
+{
+    CScopedGpuEvent gpuEvent(m_CommandList, L"G-Buffer Thumbnails");
+
+    ID3D12Resource* pDepth = m_GameInstance->Get_DepthStencilBuffer();
+    D3D12_CPU_DESCRIPTOR_HANDLE backBuffer = m_GameInstance->CurrentBackBufferView();
+    D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_GameInstance->DepthStencilView();
+
+    // 깊이를 SRV 로 읽어야 해서 DSV 를 잠깐 풀고 상태를 바꾼다 (G-Buffer 4장은 라이팅 패스 뒤 PIXEL_SHADER_RESOURCE 그대로)
+    m_CommandList->OMSetRenderTargets(1, &backBuffer, TRUE, nullptr);
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
+        D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferThumbnailPSO"));
+    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("DeferredLightingRS"));
+    m_CommandList->SetGraphicsRootDescriptorTable(0, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_GBUFFER0));
+    m_GameInstance->Set_CurrentFramePBMats(0);      // PassCB (깊이 보기에 gInvProj 를 쓴다)
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+    const float screenW = static_cast<float>(m_GameInstance->Get_ClientWidth());
+    const float screenH = static_cast<float>(m_GameInstance->Get_ClientHeight());
+    const float thumbW = screenW / 8.f;
+    const float thumbH = screenH / 8.f;
+    const float margin = 8.f;
+
+    for (int i = 0; i < GBUFFER_THUMBNAIL_COUNT; ++i)
+    {
+        D3D12_VIEWPORT viewport = { margin + i * (thumbW + margin), margin, thumbW, thumbH, 0.f, 1.f };
+        D3D12_RECT scissor = { static_cast<LONG>(viewport.TopLeftX), static_cast<LONG>(viewport.TopLeftY),
+                               static_cast<LONG>(viewport.TopLeftX + thumbW), static_cast<LONG>(viewport.TopLeftY + thumbH) };
+        m_CommandList->RSSetViewports(1, &viewport);
+        m_CommandList->RSSetScissorRects(1, &scissor);
+        m_CommandList->SetGraphicsRoot32BitConstant(5, i, 0);     // b2 = 몇 번째 G-Buffer 를 보여 줄지
+        m_CommandList->DrawInstanced(3, 1, 0, 0);
+    }
+
+    // 원래대로: 깊이 DEPTH_WRITE, 백버퍼 + DSV, 화면 전체 뷰포트 (UI 가 이어서 그린다)
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE));
+    m_CommandList->OMSetRenderTargets(1, &backBuffer, TRUE, &dsv);
+    m_GameInstance->Set_ViewPort_and_ScissorRect();
+}
+
+// 상태 콘솔: 처음 부를 때 콘솔 창을 만들고, 0.25초마다 맨 위부터 다시 쓴다
+// 창 제목은 1초마다라 느리고 길이도 모자라서 따로 둔다. OutputDebugString 로그는 그대로 남긴다
+void CRenderer::Update_StatusConsole()
+{
+    static LARGE_INTEGER freq = {};
+    static LARGE_INTEGER lastPrint = {};
+    static int frameCount = 0;
+    static HANDLE hConsole = nullptr;
+
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+
+    if (freq.QuadPart == 0)
+    {
+        QueryPerformanceFrequency(&freq);
+        lastPrint = now;
+
+        HWND prevForeground = GetForegroundWindow();
+        if (GetConsoleWindow() == nullptr)
+            AllocConsole();
+        SetConsoleTitleW(L"Tank Renderer Status");
+        // 콘솔 창의 X 를 누르면 게임 프로세스까지 같이 종료되므로 닫기 버튼을 없앤다
+        if (HWND hConsoleWnd = GetConsoleWindow())
+        {
+            if (HMENU hMenu = GetSystemMenu(hConsoleWnd, FALSE))
+                DeleteMenu(hMenu, SC_CLOSE, MF_BYCOMMAND);
+        }
+        if (prevForeground)
+            SetForegroundWindow(prevForeground);   // 콘솔이 포커스를 가져가지 않게 게임 창으로 되돌린다
+
+        hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+        CONSOLE_CURSOR_INFO cursorInfo = { 1, FALSE };
+        SetConsoleCursorInfo(hConsole, &cursorInfo);
+    }
+
+    ++frameCount;
+    const double elapsed = static_cast<double>(now.QuadPart - lastPrint.QuadPart) / static_cast<double>(freq.QuadPart);
+    if (elapsed < 0.25 || hConsole == nullptr || hConsole == INVALID_HANDLE_VALUE)
+        return;
+
+    const double msPerFrame = elapsed * 1000.0 / frameCount;
+    frameCount = 0;
+    lastPrint = now;
+
+    static const wchar_t* pathNames[RP_END] = { L"Forward", L"Deferred (풀스크린 루프: 모든 픽셀이 모든 점광원)", L"Deferred (조명 영역: 점광원마다 화면 사각형)" };
+    static const wchar_t* debugNames[7] = { L"0 조명 결과", L"1 노멀", L"2 그림자", L"3 알베도", L"4 광택", L"5 발광", L"6 깊이" };
+    static const wchar_t* bloomViewNames[3] = { L"최종 화면", L"bright pass 결과", L"블러 결과" };
+    static const wchar_t* tonemapNames[3] = { L"없음 (saturate)", L"Reinhard", L"ACES" };
+
+    const UINT totalLights = m_GameInstance->Get_PointLightCount();
+    const UINT testLights = m_GameInstance->Get_PointLightGroupCount(1);
+
+    // Bloom 강도: 0.1 단위 한 칸 = '#', 최대 20칸
+    int bloomSteps = static_cast<int>(BloomIntensity * 10.f + 0.5f);
+    std::wstring bloomBar;
+    for (int i = 0; i < 20; ++i)
+        bloomBar += (i < bloomSteps) ? L'#' : L'-';
+
+    wchar_t lines[12][160];
+    int n = 0;
+    swprintf_s(lines[n++], L" 탱크 렌더러 상태 (0.25초마다 갱신)");
+    swprintf_s(lines[n++], L" ------------------------------------------------------------------");
+    swprintf_s(lines[n++], L" 렌더 경로       [L]          : %s", pathNames[RenderPath]);
+    swprintf_s(lines[n++], L" 점광원          [P]          : %u개  (테스트 %u + 발사/폭발 %u)", totalLights, testLights, totalLights - testLights);
+    swprintf_s(lines[n++], L" Bloom 강도      [PgUp/PgDn]  : %.1f  [%s] %s", BloomIntensity, bloomBar.c_str(), BloomIntensity <= 0.f ? L"(꺼짐)" : L"");
+    swprintf_s(lines[n++], L" Bloom 임계값    [위/아래]    : %.2f", BloomThreshold);
+    swprintf_s(lines[n++], L" 톤매핑          [N]          : %s", tonemapNames[TonemapMode]);
+    swprintf_s(lines[n++], L" 화면 보기       [오른쪽]     : %s", debugNames[DebugMode]);
+    swprintf_s(lines[n++], L" Bloom 보기      [B]          : %s", bloomViewNames[BloomDebugView]);
+    swprintf_s(lines[n++], L" G-Buffer 썸네일 [H]          : %s", ShowGBufferThumbnails ? (RenderPath != RP_FORWARD ? L"켬 (알베도 | 노멀 | 광택 | 발광 | 깊이)" : L"켬 (Forward 에서는 안 보임)") : L"끔");
+    swprintf_s(lines[n++], L" 프레임                       : %.2f ms  (%.0f fps, CPU+GPU 합. 경로별 GPU 시간은 PIX 로)", msPerFrame, 1000.0 / msPerFrame);
+
+    std::vector<std::wstring> allLines(lines, lines + n);
+
+    // 게임 쪽이 넣은 추가 줄 (스키닝 캐릭터의 애니메이션 상태 등). '\n' 으로 나눈다
+    if (!s_StatusExtraLines.empty())
+    {
+        allLines.push_back(L" ------------------------------------------------------------------");
+        size_t start = 0;
+        while (start <= s_StatusExtraLines.size())
+        {
+            const size_t end = s_StatusExtraLines.find(L'\n', start);
+            allLines.push_back(s_StatusExtraLines.substr(start, (end == std::wstring::npos ? s_StatusExtraLines.size() : end) - start));
+            if (end == std::wstring::npos)
+                break;
+            start = end + 1;
+        }
+    }
+
+    // 줄 수가 줄었으면 지난번에 쓴 아래쪽 줄을 빈 줄로 덮는다
+    static size_t lastLineCount = 0;
+    const size_t lineCount = allLines.size();
+    while (allLines.size() < lastLineCount)
+        allLines.push_back(L"");
+    lastLineCount = lineCount;
+
+    COORD origin = { 0, 0 };
+    SetConsoleCursorPosition(hConsole, origin);
+    for (const std::wstring& text : allLines)
+    {
+        // 이전 줄이 더 길었을 때 남는 글자를 지우도록 뒤를 공백으로 채운다 (한글은 2칸이라 넉넉하게)
+        std::wstring line = text;
+        line.append(110 > line.size() ? 110 - line.size() : 0, L' ');
+        line += L'\n';
+        DWORD written = 0;
+        WriteConsoleW(hConsole, line.c_str(), static_cast<DWORD>(line.size()), &written, nullptr);
+    }
+}
+
+void CRenderer::Set_StatusExtraLines(const wstring& lines)
+{
+    s_StatusExtraLines = lines;
 }
 
 void CRenderer::Render_Priority()
@@ -178,6 +728,20 @@ void CRenderer::Render_NonBlend()
         m_vRenderObjects[RG_NONBLEND].clear();
 }
 
+// 스키닝 캐릭터. NonBlend 처럼 그림자 패스(PassNum 2)와 메인 패스(PassNum 1)에서 두 번 그리고, 메인 패스에서 목록을 비운다
+// PSO 는 부르는 쪽이 패스에 맞게 건다 (ShadowSkinnedPSO / SkinnedPSO / GBufferSkinnedPSO)
+void CRenderer::Render_Skinned()
+{
+    for (auto& pGameObject : m_vRenderObjects[RG_SKINNED])
+    {
+        pGameObject->Render();
+        if (PassNum == 1)
+            Safe_Release(pGameObject);
+    }
+    if (PassNum == 1)
+        m_vRenderObjects[RG_SKINNED].clear();
+}
+
 void CRenderer::Render_Blend()
 {
     for (auto& pGameObject : m_vRenderObjects[RG_BLEND])
@@ -193,7 +757,8 @@ void CRenderer::Render_UI()
 {
     for (auto& pGameObject : m_vRenderObjects[RG_UI])
     {
-        pGameObject->Render();
+        if (!HideUI)                // 숨겨도 등록 때 AddRef 한 것은 똑같이 놓아야 한다
+            pGameObject->Render();
 
         Safe_Release(pGameObject);
     }

@@ -53,6 +53,26 @@ VertexOut VS(VertexIn vin)
     return vout;
 }
 
+#ifdef GBUFFER
+// Deferred geometry pass for PosNor objects. The forward PS below uses no shadow, no normal map,
+// shininess 1 and no reflection, so the flag tells the lighting pass to skip shadow and reflection.
+GBufferOut PS(VertexOut pin)
+{
+    MaterialData matData = gMaterialData[gMaterialIndex];
+    float4 diffuseAlbedo = matData.DiffuseAlbedo;
+    float4 diffuseTex = gTextureMaps[matData.DiffuseMapIndex].Sample(gsamAnisotropicWrap, pin.TexC);
+    diffuseAlbedo *= float4(SRGBToLinear(diffuseTex.rgb), diffuseTex.a);	// sRGB texture -> linear
+
+    GBufferOut gout;
+    gout.Albedo   = float4(diffuseAlbedo.rgb, 1.0f);           // shininess 1
+    gout.Normal   = float4(normalize(pin.NormalW), 0.0f);
+    gout.Material = float4(matData.FresnelR0, GBUFFER_FLAG_NO_SHADOW);
+    gout.Emissive = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    return gout;
+}
+
+#else
+
 float4 PS(VertexOut pin) : SV_Target
 {
 	// Fetch the material data.
@@ -62,7 +82,8 @@ float4 PS(VertexOut pin) : SV_Target
     float roughness = matData.Roughness;
     uint diffuseMapIndex = matData.DiffuseMapIndex;
 	
-    diffuseAlbedo *= gTextureMaps[diffuseMapIndex].Sample(gsamAnisotropicWrap, pin.TexC);
+    float4 diffuseTex = gTextureMaps[diffuseMapIndex].Sample(gsamAnisotropicWrap, pin.TexC);
+    diffuseAlbedo *= float4(SRGBToLinear(diffuseTex.rgb), diffuseTex.a);	// sRGB texture -> linear
     
     
 	// Interpolating normal can unnormalize it, so renormalize it.
@@ -90,6 +111,9 @@ float4 PS(VertexOut pin) : SV_Target
 
     float4 litColor = ambient + directLight;
 
+    // Forward point lights: every object pixel loops over every point light (count is 0 on the deferred paths)
+    litColor.rgb += AccumulatePointLights(mat, pin.PosW, bumpedNormalW, toEyeW);
+
 	// Add in specular reflections.
     float3 r = reflect(-toEyeW, bumpedNormalW);
     float4 reflectionColor = float4(0, 0, 0, 0);
@@ -102,3 +126,5 @@ float4 PS(VertexOut pin) : SV_Target
     
     return litColor;
 }
+
+#endif // GBUFFER

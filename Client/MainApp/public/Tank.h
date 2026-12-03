@@ -113,6 +113,10 @@ public:
 	void SendPosinData();
 	void SendPosData();
 	void SendShootDataToServer();
+	void Calc_ShotOriginAndDir(_vector& vPos, _vector& vDir);	// muzzle position + barrel direction (shared by online/offline)
+	void Shoot_Offline();										// single player: spawn the shot locally instead of asking the server
+	void Update_TestPointLights();								// P key: 0 / 16 / 64 / 256 / 1024 static test point lights around the tank (deferred measurement)
+	int  m_TestLightStep = 0;
 
 	void Set_OtherPlayerState(_float4x4 mat, float PotapRot, float PosinRot);
 
@@ -229,6 +233,28 @@ private:
 	bool		m_isTrackSagReady = { false };
 	_float4x4	m_WheelRestMatrix[2][TRACK_WHEEL_COUNT] = {};	/* 바퀴가 쉴 때의 모델공간 행렬 */
 	_float4		m_TrackParam[2] = {};							/* 셰이더로 넘길 궤도 구간 정보 */
+
+public:
+	/*------------------------------------------------------------------
+		바퀴가 구르고 궤도가 도는 모습 (12/2, C:\Dev\DX12Lab M8.3 방식)
+
+		차체가 움직인 만큼 좌우 궤도가 지나간 거리를 구해서
+		 - 바퀴(로드휠 14 + 유동륜 2 + 구동륜 2)는 그 거리 ÷ 반지름 만큼 차축으로 돌리고
+		 - 궤도는 링크 조각을 경로를 따라 (거리 ÷ 링크 간격)의 소수부만큼 민다 (셰이더 TrackLinkMove)
+		물리 바퀴 각도가 아니라 차체 이동량에서 구하므로 내 탱크 · 남의 탱크 · 싱글 AI 가 같은 코드로 돈다.
+	------------------------------------------------------------------*/
+	static void Load_TrackRig();						/* TankTrackRig.bin → GPU 버퍼 (프로토타입 때 한 번) */
+private:
+	void	Update_Track_Motion(_fmatrix ChassisWorld);	/* 이번 프레임 좌우 궤도 이동 거리 → 바퀴 각도, 링크 위상 */
+	_matrix	Spin_Wheel(_fmatrix RestMatrix, float fAngle) const;	/* 모델공간 X(차축)로 굴린 바퀴 행렬 */
+	void	Apply_End_Wheels_And_Links();				/* 유동륜·구동륜 회전 + 궤도 링크 상수. Invalidate_Bones 전에 */
+
+	float		m_fTrackPhase[2] = {};					/* 링크 위상 [0, 1). 한 칸 차면 0 으로 (그림이 이어진다) */
+	float		m_fWheelSpin[2] = {};					/* 로드휠 각도 (라디안, 0 ~ 2π) */
+	_float3		m_vPrevChassisPos = {};
+	_float3		m_vPrevChassisLook = {};
+	bool		m_isTrackMotionReady = false;
+	_float4x4	m_EndWheelRest[2][2] = {};				/* [좌/우][유동륜/구동륜] 쉴 때 행렬 (부모 = 차체) */
 
 public:
 	void PushBulletMatrix(const _matrix& mat);

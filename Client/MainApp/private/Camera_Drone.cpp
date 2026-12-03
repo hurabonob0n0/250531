@@ -32,7 +32,8 @@ HRESULT CCamera_Drone::Initialize(void* pArg)
 
 	m_CBBindingCom = (CBBinding*)m_GameInstance->Get_Component("CBBindingCom", nullptr);
 
-	m_CBBindingCom->Set_MaterialIndex(m_GameInstance->Add_Texture("SkyBox", CTexture::Create(L"../bin/Models/SkyBox/desertcube1024.dds"), CTextureMgr::TT_TEXTURECUBE));
+	//m_CBBindingCom->Set_MaterialIndex(m_GameInstance->Add_Texture("SkyBox", CTexture::Create(L"../bin/Models/SkyBox/desertcube1024.dds"), CTextureMgr::TT_TEXTURECUBE));
+	m_CBBindingCom->Set_MaterialIndex(m_GameInstance->Add_Texture("SkyBox", L"../bin/Models/SkyBox/desertcube1024.dds", CTextureMgr::TT_TEXTURECUBE));
 
 	CVIBuffer_Geos::BASIC_SUBMESHES BS = CVIBuffer_Geos::BS_SPHERE;
 
@@ -192,8 +193,7 @@ void CCamera_Drone::Render()
 {
 	if (isDroneRender)
 	{
-		CD3DX12_GPU_DESCRIPTOR_HANDLE skyTexDescriptor(m_GameInstance->Get_SRVDescriptorHeap()->GetGPUDescriptorHandleForHeapStart());
-		skyTexDescriptor.Offset(m_CBBindingCom->Get_MaterialIndex(), m_GameInstance->Get_CBVUAVSRVHeapSize());
+		CD3DX12_GPU_DESCRIPTOR_HANDLE skyTexDescriptor = m_GameInstance->Get_TextureGpuHandle(m_CBBindingCom->Get_MaterialIndex());	// 여기서 MaterialIndex 는 텍스처 인덱스. 힙 칸 = 16 + 인덱스
 		GETCOMMANDLIST->SetGraphicsRootDescriptorTable(3, skyTexDescriptor);
 
 		m_CBBindingCom->Set_On_Shader();

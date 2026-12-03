@@ -318,24 +318,8 @@ void ClientPacketHandler::Handle_S_WEAPON_HIT(BYTE* buffer, int32 len)
 
 		br >> X >> Y >> Z;
 
-		//typedef XMMATRIX					_matrix;
-
-		_vector hitPos = XMVectorSet(X, Y, Z, 1.f);
-
-		// 2. 월드 행렬 생성 (기본 단위 행렬에서 위치만 설정)
-		_matrix Hit_Matrix = XMMatrixIdentity();
-		Hit_Matrix.r[3] = hitPos;
-
-		CGameInstance::Get_Instance()->AddObject("Effect", "Effect", &Hit_Matrix);
-
-		auto* FM = FMOD_Manager::Get_Instance();
-		AudioVec3 p{ X, Y, Z };
-		AudioVec3 v{ 0, 0, 0 };
-		FMOD::Channel* ch = nullptr;
-		if (FM->Play3D_ReturnChannel("Explosion", p, v, &ch, /*volume=*/2.f, /*paused=*/false) && ch) {
-			float pitch = 0.97f + (rand() / (float)RAND_MAX) * (1.03f - 0.97f); // 0.97~1.03
-			ch->setPitch(pitch);
-		}
+		// 폭발 이펙트 + 소리 + 폭발 점광원. 싱글플레이(COfflineMatch)도 같은 함수를 쓴다
+		CBulletPath::Spawn_Explosion(XMVectorSet(X, Y, Z, 1.f));
 
 		});
 }
@@ -360,32 +344,8 @@ void ClientPacketHandler::Handle_S_BULLET_ADD(BYTE* buffer, int32 len)
 
 		br>> TankIndex >> DirX >> DirY >> DirZ >> PosX >> PosY >> PosZ;
 
-		CBulletPath::BulletPathstr bps;
-		bps.OwnerTankIndex = TankIndex;
-		bps.Dir = XMVectorSet(DirX, DirY, DirZ, 0.f);
-		bps.Pos = XMVectorSet(PosX, PosY, PosZ, 1.f);
-		CGameInstance::Get_Instance()->AddObject("BulletPath", "BulletPath", &bps);
-
-
-		_matrix mat = XMMatrixTranslation(PosX, PosY + 0.5f, PosZ);
-		CGameInstance::Get_Instance()->AddObject("SmokeEffect", "Effect", &mat);
-
-		mat = XMMatrixTranslation(PosX + 0.1f, PosY + 0.6f, PosZ + 0.1f);
-		CGameInstance::Get_Instance()->AddObject("SmokeEffect", "Effect", &mat);
-
-		mat = XMMatrixTranslation(PosX - 0.1f, PosY + 0.6f, PosZ - 0.1f);
-		CGameInstance::Get_Instance()->AddObject("SmokeEffect", "Effect", &mat);
-
-
-		auto* FM = FMOD_Manager::Get_Instance();
-		AudioVec3 p{ PosX, PosY, PosZ };
-		AudioVec3 v{ 0, 0, 0 };
-		// 약간의 피치 랜덤으로 더 자연스럽게
-		FMOD::Channel* ch = nullptr;
-		if (FM->Play3D_ReturnChannel("Tank_Shot", p, v, &ch, /*volume=*/0.4f, /*paused=*/false) && ch) {
-			float pitch = 0.98f + (rand() / (float)RAND_MAX) * (1.02f - 0.98f); // 0.98~1.02
-			ch->setPitch(pitch);
-		}
+		// 포탄 궤적 + 연기 3개 + 발사음 + 머즐 플래시 점광원. 싱글플레이(COfflineMatch)도 같은 함수를 쓴다
+		CBulletPath::Spawn_Shot(TankIndex, XMVectorSet(PosX, PosY, PosZ, 1.f), XMVectorSet(DirX, DirY, DirZ, 0.f));
 
 		if (Network_Manager::GetInstance()->MyControlTarget == CONTROL_TANK && Network_Manager::GetInstance()->GetMyTankIndex() == TankIndex) {
 			dynamic_cast<CCamera_Free*>(CGameInstance::Get_Instance()->GetGameObject("Camera", 0))->StartShake(0.7f, 0.7f, 40.f);
@@ -400,8 +360,7 @@ void ClientPacketHandler::Handle_S_HIT_TANK(BYTE* buffer, int32 len)
 	std::vector<uint8_t> data(buffer, buffer + len);
 	Network_Manager::GetInstance()->PushPacket(PacketQueueType::INGAME, [data]() {
 
-		FPacketReader br(reinterpret_cast<BYTE*>(const_cast<uint8_t*>(data.data())), static_cast<int32>(data.size()));
-		((CUIKill*)(CGameInstance::Get_Instance()->GetGameObject("UI", UI_DAMAGE)))->set_Hit();
+		Apply_TankHit();
 		});
 }
 
@@ -410,9 +369,7 @@ void ClientPacketHandler::Handle_S_DAMAGED_TANK(BYTE* buffer, int32 len)
 	std::vector<uint8_t> data(buffer, buffer + len);
 	Network_Manager::GetInstance()->PushPacket(PacketQueueType::INGAME, [data]() {
 
-		FPacketReader br(reinterpret_cast<BYTE*>(const_cast<uint8_t*>(data.data())), static_cast<int32>(data.size()));
-		Network_Manager::GetInstance()->Im_damaged();
-		dynamic_cast<CCamera_Free*>(CGameInstance::Get_Instance()->GetGameObject("Camera", 0))->StartShake(1.3f, 0.9f, 50.f);
+		Apply_TankDamaged();
 	});
 }
 
@@ -427,18 +384,7 @@ void ClientPacketHandler::Handle_S_DEAD_TANK(BYTE* buffer, int32 len)
 		uint8 index;
 		br >> index;
 
-		Client::CTank* tank = dynamic_cast<Client::CTank*>(CGameInstance::Get_Instance()->GetGameObject("Tank", index));
-		if (index == Network_Manager::GetInstance()->GetMyTankIndex()) {
-			tank->set_Spawn(false);
-			tank->_respawnTimer = 0.f;
-			((CUISelectPos*)(CGameInstance::Get_Instance()->GetGameObject("UI", UI_SELECT_POS)))->set_render();
-			//TODOUI -> UISelectPos UI바꾸기, MasterMode와 Driver가 선택지 선택, POSU일때는 선택 불가능 UI 띄우기
-
-			auto* FM = FMOD_Manager::Get_Instance();
-			FMOD::Channel* ch = nullptr;
-			if (FM->Play2D_ReturnChannel("DeadSound", &ch, /*volume=*/0.6f, /*paused=*/false) && ch) {
-			}
-		}
+		Apply_TankDead(index);
 		});
 }
 
@@ -447,15 +393,7 @@ void ClientPacketHandler::Handle_S_KILL_TANK(BYTE* buffer, int32 len)
 	std::vector<uint8_t> data(buffer, buffer + len);
 	Network_Manager::GetInstance()->PushPacket(PacketQueueType::INGAME, [data]() {
 
-		FPacketReader br(reinterpret_cast<BYTE*>(const_cast<uint8_t*>(data.data())), static_cast<int32>(data.size()));
-		((CUIDamaged*)(CGameInstance::Get_Instance()->GetGameObject("UI", UI_KILL)))->set_Hit();
-		Network_Manager::GetInstance()->add_MyKillCount();
-
-		auto* FM = FMOD_Manager::Get_Instance();
-		FMOD::Channel* ch = nullptr;
-		if (FM->Play2D_ReturnChannel("KillSound", &ch, /*volume=*/0.6f, /*paused=*/false) && ch) {
-		}
-
+		Apply_TankKill();
 	});
 }
 
@@ -464,8 +402,7 @@ void ClientPacketHandler::Handle_S_GAME_WIN(BYTE* buffer, int32 len)
 	std::vector<uint8_t> data(buffer, buffer + len);
 	Network_Manager::GetInstance()->PushPacket(PacketQueueType::INGAME, [data]() {
 
-		FPacketReader br(reinterpret_cast<BYTE*>(const_cast<uint8_t*>(data.data())), static_cast<int32>(data.size()));
-		dynamic_cast<CUI_VICTORY*>((CGameInstance::Get_Instance()->GetGameObject("UI", UI_VICTORY)))->set_render();
+		Apply_GameResult(true);
 		});
 }
 
@@ -474,8 +411,7 @@ void ClientPacketHandler::Handle_S_GAME_LOSE(BYTE* buffer, int32 len)
 	std::vector<uint8_t> data(buffer, buffer + len);
 	Network_Manager::GetInstance()->PushPacket(PacketQueueType::INGAME, [data]() {
 
-		FPacketReader br(reinterpret_cast<BYTE*>(const_cast<uint8_t*>(data.data())), static_cast<int32>(data.size()));
-		dynamic_cast<CUI_DEFEAT*>((CGameInstance::Get_Instance()->GetGameObject("UI", UI_DEFEAT)))->set_render();
+		Apply_GameResult(false);
 	});
 }
 
@@ -492,8 +428,7 @@ void ClientPacketHandler::Handle_S_CAPTURE(BYTE* buffer, int32 len)
 		
 		uint8 Blue, red;
 		br >> Blue >> red;
-		Network_Manager::GetInstance()->REDBAR = red;
-		Network_Manager::GetInstance()->BLUEBAR = Blue;
+		Apply_Capture(Blue, red);
 
 	});
 }
@@ -510,12 +445,7 @@ void ClientPacketHandler::Handle_S_AIRDROP(BYTE* buffer, int32 len)
 		br >> header;
 		br >> AreaIndex;
 
-		dynamic_cast<CZet*>(CGameInstance::Get_Instance()->GetGameObject("Zet", 0))->Set_StartPos_And_Move(AreaIndex);
-
-		auto* FM = FMOD_Manager::Get_Instance();
-		FMOD::Channel* ch = nullptr;
-		if (FM->Play2D_ReturnChannel("AirDrop", &ch, /*volume=*/0.6f, /*paused=*/false) && ch) {
-		}
+		Apply_AirDrop(AreaIndex);
 	});
 
 }
@@ -726,6 +656,83 @@ void ClientPacketHandler::Handle_S_ALL_DRONE_STATE(BYTE* buffer, int32 len)
 
 
 #pragma endregion Packet_from_Server
+
+
+#pragma region Apply
+
+/*----------------------------------------------------------------------------
+	패킷이 화면에 일으키는 일. 본문은 예전 핸들러 람다 안에 있던 그대로다.
+	멀티: 핸들러가 패킷을 읽고 INGAME 큐에서 이 함수를 부른다
+	싱글: COfflineMatch(서버 Room 규칙을 클라에 옮긴 것)가 같은 순간에 바로 부른다
+----------------------------------------------------------------------------*/
+
+void ClientPacketHandler::Apply_TankHit()
+{
+	if (auto* pUI = (CUIKill*)(CGameInstance::Get_Instance()->GetGameObject("UI", UI_DAMAGE)))
+		pUI->set_Hit();
+}
+
+void ClientPacketHandler::Apply_TankDamaged()
+{
+	Network_Manager::GetInstance()->Im_damaged();
+	if (auto* pCamera = dynamic_cast<CCamera_Free*>(CGameInstance::Get_Instance()->GetGameObject("Camera", 0)))
+		pCamera->StartShake(1.3f, 0.9f, 50.f);
+}
+
+void ClientPacketHandler::Apply_TankDead(uint8 tankIndex)
+{
+	if (tankIndex != Network_Manager::GetInstance()->GetMyTankIndex())
+		return;
+
+	Client::CTank* tank = dynamic_cast<Client::CTank*>(CGameInstance::Get_Instance()->GetGameObject("Tank", tankIndex));
+	if (!tank)
+		return;
+
+	tank->set_Spawn(false);
+	tank->_respawnTimer = 0.f;
+	((CUISelectPos*)(CGameInstance::Get_Instance()->GetGameObject("UI", UI_SELECT_POS)))->set_render();
+	//TODOUI -> UISelectPos UI바꾸기, MasterMode와 Driver가 선택지 선택, POSU일때는 선택 불가능 UI 띄우기
+
+	auto* FM = FMOD_Manager::Get_Instance();
+	FMOD::Channel* ch = nullptr;
+	FM->Play2D_ReturnChannel("DeadSound", &ch, /*volume=*/0.6f, /*paused=*/false);
+}
+
+void ClientPacketHandler::Apply_TankKill()
+{
+	if (auto* pUI = (CUIDamaged*)(CGameInstance::Get_Instance()->GetGameObject("UI", UI_KILL)))
+		pUI->set_Hit();
+	Network_Manager::GetInstance()->add_MyKillCount();
+
+	auto* FM = FMOD_Manager::Get_Instance();
+	FMOD::Channel* ch = nullptr;
+	FM->Play2D_ReturnChannel("KillSound", &ch, /*volume=*/0.6f, /*paused=*/false);
+}
+
+void ClientPacketHandler::Apply_GameResult(bool isWin)
+{
+	if (isWin)
+		dynamic_cast<CUI_VICTORY*>((CGameInstance::Get_Instance()->GetGameObject("UI", UI_VICTORY)))->set_render();
+	else
+		dynamic_cast<CUI_DEFEAT*>((CGameInstance::Get_Instance()->GetGameObject("UI", UI_DEFEAT)))->set_render();
+}
+
+void ClientPacketHandler::Apply_Capture(uint8 blue, uint8 red)
+{
+	Network_Manager::GetInstance()->REDBAR = red;
+	Network_Manager::GetInstance()->BLUEBAR = blue;
+}
+
+void ClientPacketHandler::Apply_AirDrop(uint8 areaIndex)
+{
+	dynamic_cast<CZet*>(CGameInstance::Get_Instance()->GetGameObject("Zet", 0))->Set_StartPos_And_Move(areaIndex);
+
+	auto* FM = FMOD_Manager::Get_Instance();
+	FMOD::Channel* ch = nullptr;
+	FM->Play2D_ReturnChannel("AirDrop", &ch, /*volume=*/0.6f, /*paused=*/false);
+}
+
+#pragma endregion Apply
 
 
 #pragma region ForLobby

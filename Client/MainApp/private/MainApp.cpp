@@ -30,6 +30,9 @@
 #include "Ping.h"
 #include "UICompass.h"
 #include "SmokeEffect.h"
+#include "Character.h"
+#include "SkinnedModel.h"
+#include "OfflineMatch.h"
 /*-----------------
 	For Server
 -----------------*/
@@ -94,6 +97,8 @@ static void Bake_All_Models()
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE prevInstance,
 	PSTR cmdLine, int showCmd){
 	//_CrtSetBreakAlloc(8420);
+	//_CrtSetBreakAlloc(14455);
+	//_CrtSetBreakAlloc(14461);
 
 	if (nullptr != cmdLine && nullptr != strstr(cmdLine, "-bake"))
 	{
@@ -198,7 +203,25 @@ HRESULT CMainApp::Initialize(HINSTANCE g_hInstance)
 	m_GameInstance->Add_PrototypeObject("BulletPath", CBulletPath::Create());
 
 	m_GameInstance->Add_PrototypeObject("Ping", CPing::Create());
-	
+
+	// 3주차 스키닝 캐릭터. .skm 이 있을 때만 (Client/Tools/SkinBaker/bake_character.bat 으로 FBX 에서 굽는다)
+	// 게임은 FBX/assimp 를 쓰지 않고 구운 바이너리만 읽는다. 같은 폴더의 .anm 클립도 전부 읽는다
+	bool bHasCharacter = false;
+	{
+		const string strCharacterPath = "../bin/Models/Character/Character.skm";
+		if (CModelBaker::Is_File_Exist(strCharacterPath))
+		{
+			CSkinnedModel* pCharacterModel = CSkinnedModel::Create(m_GameInstance->Get_Device(), m_GameInstance->Get_CommandList(), strCharacterPath);
+			if (nullptr != pCharacterModel)
+			{
+				pCharacterModel->Load_Clips_In_Folder();
+				m_GameInstance->AddPrototype("CharacterModel", pCharacterModel);
+				m_GameInstance->Add_PrototypeObject("Character", CCharacter::Create());
+				bHasCharacter = true;
+			}
+		}
+	}
+
 	auto* FM = FMOD_Manager::Get_Instance();
 	if (!FM->Initialize(512, /*distanceScale*/1.0f)) {
 		MessageBox(nullptr, L"FMOD init failed", L"Error", MB_OK);
@@ -367,8 +390,13 @@ HRESULT CMainApp::Initialize(HINSTANCE g_hInstance)
 		dynamic_cast<CTank*>(m_GameInstance->GetGameObject("Tank", 0))->set_MyPlayer();
 		dynamic_cast<CTank*>(m_GameInstance->GetGameObject("Tank", 0))->Set_MyPos(10.f, 40.f, 10.f);
 
-		_matrix mat2 = XMMatrixTranslation(30.f, 40.f, 10.f);
-		m_GameInstance->AddObject("Tank", "Tank", &mat2);
+		/* 적 AI 탱크 (빨강). 위치·포탑은 COfflineMatch 가 매 프레임 '남의 탱크' 경로로 넣는다.
+		   예전엔 여기 탱크 하나를 그냥 세워 둬서, 아무도 위치를 안 넣어 주니 y=40 공중에 떠 있었다 */
+		for (int i = 0; i < OFFLINE_AI_TANK_COUNT; ++i)
+		{
+			_matrix matAI = XMMatrixTranslation(0.f, 40.f, 150.f);
+			m_GameInstance->AddObject("Tank", "Tank", &matAI);
+		}
 
 
 
@@ -422,12 +450,19 @@ HRESULT CMainApp::Initialize(HINSTANCE g_hInstance)
 
 	m_GameInstance->AddObject("Tree", "Tree", nullptr);
 
+	if (bHasCharacter)
+		m_GameInstance->AddObject("Character", "Character", nullptr);
+
 
 
 	XMMATRIX matZet = XMMatrixTranslation(20.f, 60.f, 20.f);
 	m_GameInstance->AddObject("Zet", "Zet", &matZet);
 
 	m_GameInstance->m_ShadowMap->Set_My_Tank_Index(Network_Manager::GetInstance()->GetMyTankIndex());
+
+	/* 싱글플레이: 서버 대신 게임 규칙(피격, 점령, 에어드롭, 승패)과 적 AI 를 클라에서 돌린다 */
+	if (!Network_Manager::GetInstance()->isConnected())
+		COfflineMatch::Get_Instance()->Begin(OFFLINE_AI_TANK_COUNT);
 
 	m_GameInstance->Execute_CommandList();
 
@@ -795,6 +830,10 @@ void CMainApp::Toggle_Fullscreen()
 void CMainApp::Update(const CTimer* Timer)
 {
 	m_GameInstance->Update(m_Timer);
+
+	/* 오브젝트 Tick 뒤, LateTick 앞: AI 가 넣은 위치를 탱크 LateTick 의 보간이 이번 프레임에 바로 쓴다 */
+	if (!Network_Manager::GetInstance()->isConnected())
+		COfflineMatch::Get_Instance()->Tick(m_Timer->DeltaTime());
 }
 
 void CMainApp::Late_Update(const CTimer* Timer)
@@ -824,10 +863,13 @@ void CMainApp::CalculateFrameStats()
 		wstring mpsfStr = to_wstring(mspf);
 		wstring ClientId = to_wstring(g_PlayerID);
 
+		// 렌더 경로(L 키)와 점광원 개수(P 키 테스트 조명 + 발사/폭발)를 같이 띄워 측정할 때 바로 확인
 		wstring windowText = m_MainWndCaption +
 			L"    fps: " + fpsStr +
 			L"   mfps: " + mpsfStr +
-			L"   ClientID: " + ClientId;
+			L"   ClientID: " + ClientId +
+			L"   |   " + m_GameInstance->Get_RenderPathName() +
+			L"   point lights: " + to_wstring(m_GameInstance->Get_PointLightCount());
 
 		SetWindowText(m_hMainWnd, windowText.c_str());
 
@@ -862,6 +904,7 @@ void CMainApp::Free()
 
 	m_GameInstance->Release_Engine();
 	m_PhysicsEngine->Release_Instance();
+	FMOD_Manager::Destroy_Instance();	// Shutdown + delete, after objects holding channels are freed
 
 	Safe_Release(m_Timer);
 	Safe_Release(m_Input_Dev);

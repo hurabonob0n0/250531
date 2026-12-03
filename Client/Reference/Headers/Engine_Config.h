@@ -25,13 +25,17 @@
     지형(Terrain)
 
     TERRAIN_MAP_SIZE    : 높이맵 한 변의 샘플 수. 월드 크기와 1:1 (4096 x 4096)
-    TERRAIN_VERTEX_STEP : 몇 샘플마다 정점을 하나 놓을지.
+    TERRAIN_VERTEX_STEP : 몇 샘플마다 정점을 하나 놓을지 (= LOD0 의 정점 간격).
                           4 → 정점 1024x1024, 정점버퍼 약 50MB  (노트북 권장)
-                          2 → 정점 2048x2048, 정점버퍼 약 200MB (데스크탑)
-                          1 → 예전과 동일(4096x4096, 740MB). 쓰지 말 것.
+                          2 → 정점 2048x2048, 정점버퍼 약 200MB
+                          1 → 4096x4096, 정점버퍼 약 740MB. 가까운 지형이 높이맵·PhysX heightfield 와
+                              같은 1m 간격이 된다(12/2 변경. 4 일 때는 4m 칸 안의 굴곡이 메시에서 펴져서
+                              탱크·캐릭터가 눈에 보이는 바닥에서 뜨거나 묻혔다). VRAM 이 작은 노트북이면 2 로.
     TERRAIN_CHUNK_CELLS : 청크 한 변의 셀 수. 컬링/LOD 단위.
-                          STEP=4, CELLS=64 → 청크 하나가 월드 256칸, 총 16x16=256개
-    TERRAIN_LOD_COUNT   : LOD 단계 수. 단계마다 인덱스 간격이 2배가 된다(1,2,4,8,16)
+                          청크 정점 = (CELLS+1)^2 + 치마 4(CELLS+1) 이 16비트 인덱스(65535) 안이어야 한다.
+                          STEP=1, CELLS=128 → 청크 하나가 월드 128칸, 총 32x32=1024개
+    TERRAIN_LOD_COUNT   : LOD 단계 수. 단계별 셀 간격은 VIBuffer_Terrain.cpp 의 LOD_STRIDES (1,4,8,16,32,64)
+                          앞 단계 간격이 뒤 단계 간격을 나누어야 경계 정점이 겹친다.
     TERRAIN_SKIRT_DEPTH : LOD 경계의 틈(크랙)을 가리는 치마의 깊이(월드 단위)
 
     ※ 치마는 '이웃 청크와 LOD 가 다른 변'에만 그린다. 모든 변에 그리면 경계마다
@@ -40,9 +44,9 @@
       최대 크랙은 7.3 / 12.7 / 16.2 / 21.1 / 23.3 칸이라 24 면 충분하고도 남는다.
 ---------------------------------------------------------------------------*/
 #define TERRAIN_MAP_SIZE        4096
-#define TERRAIN_VERTEX_STEP     4
-#define TERRAIN_CHUNK_CELLS     64
-#define TERRAIN_LOD_COUNT       5
+#define TERRAIN_VERTEX_STEP     1
+#define TERRAIN_CHUNK_CELLS     128
+#define TERRAIN_LOD_COUNT       6
 #define TERRAIN_SKIRT_DEPTH     24.f
 
 
@@ -59,4 +63,91 @@
       범위가 딱 탱크 주변이라서. 더 내리려면 PSO.cpp 의 setForShadow() 에 있는
       DepthBias(10000) / SlopeScaledDepthBias(1.0) 도 같이 올려야 한다.
 ---------------------------------------------------------------------------*/
-#define SHADOWMAP_SIZE          4096
+#define SHADOWMAP_SIZE          8192
+
+/*---------------------------------------------------------------------------
+    디스크립터 힙 구간 (2주차 Bloom 준비)
+
+    SRV 힙 (shader-visible, 하나만 바인딩 가능하므로 구간을 나눠 쓴다)
+      [0 ~ SRV_ENGINE_RESERVED-1]   엔진 전용: 그림자맵, HDR, Bloom ...
+      [SRV_ENGINE_RESERVED ~ ]      TextureMgr 텍스처. 텍스처 인덱스 0 = 분홍 기본 텍스처
+      힙 칸 = SRV_ENGINE_RESERVED + 텍스처 인덱스
+      slot 5 테이블은 SRV_ENGINE_RESERVED 칸부터 바인딩 → gTextureMaps[i] = 텍스처 인덱스 i
+      MAX_TEXTURE_COUNT 는 Common.hlsl 의 gTextureMaps[500] 배열 크기와 같아야 한다
+
+    RTV 힙 (셰이더가 안 읽으므로 SetDescriptorHeaps 와 무관)
+      [0 ~ SwapChainBufferCount-1]  백버퍼
+      [그 뒤 RTV_ENGINE_RESERVED 칸] 엔진 오프스크린 RT: HDR 씬, Bloom 핑퐁 ...
+---------------------------------------------------------------------------*/
+#define SRV_ENGINE_RESERVED     16
+#define MAX_TEXTURE_COUNT       500
+#define SRV_HEAP_SIZE           (SRV_ENGINE_RESERVED + MAX_TEXTURE_COUNT)
+
+// 엔진 전용 SRV 칸 번호 (0 ~ SRV_ENGINE_RESERVED-1)
+#define SRV_SLOT_SHADOWMAP      0
+#define SRV_SLOT_HDR            1
+#define SRV_SLOT_BLOOM_A        2
+#define SRV_SLOT_BLOOM_B        3
+#define SRV_SLOT_GBUFFER0       4       // G-Buffer 4장 = 4,5,6,7 + 깊이 8. 라이팅 패스가 5칸 테이블 하나로 바인딩 (t0~t4, space2)
+#define SRV_SLOT_DEPTH          8
+
+#define RTV_ENGINE_RESERVED     8
+
+// 엔진 전용 RTV 칸 번호 (0 ~ RTV_ENGINE_RESERVED-1, 백버퍼 뒤 위치)
+#define RTV_SLOT_HDR            0
+#define RTV_SLOT_BLOOM_A        1
+#define RTV_SLOT_BLOOM_B        2
+#define RTV_SLOT_GBUFFER0       3       // G-Buffer 4장 = 3,4,5,6
+
+// Bloom bright pass 휘도 임계값 기본값. 지금 씬 조명은 거의 0~1 범위라 1.0 이면 남는 게 거의 없다
+// 실행 중 위/아래 화살표로 조절, B 키로 bright pass 결과 보기 (CRenderer)
+#define BLOOM_THRESHOLD_DEFAULT 0.8f
+
+// 가우시안 블러 반복 횟수 (가로+세로 1회 = 1). 9탭을 반복하면 퍼지는 반경이 √N 배로 커진다
+#define BLOOM_BLUR_ITERATIONS   3
+
+// 합성/톤매핑 기본값 (실행 중 PageUp/PageDown = Bloom 강도, N = 톤매핑 모드 순환)
+#define BLOOM_INTENSITY_DEFAULT 0.6f
+#define TONEMAP_EXPOSURE        1.0f
+#define TONEMAP_MODE_DEFAULT    2       // 0 없음(saturate), 1 Reinhard, 2 ACES
+
+/*---------------------------------------------------------------------------
+    Deferred 렌더링 G-Buffer (2주차 후반)
+
+    [0] 알베도  RGBA8_UNORM_SRGB : rgb = diffuseAlbedo(머티리얼 x 텍스처, 선형 값), a = shininess
+                                  셰이더는 선형 값을 쓰고 읽는다. 하드웨어가 쓸 때 sRGB 로 감고 읽을 때 푼다
+                                  (선형 그대로 8비트에 담으면 어두운 색이 계단지게 뭉친다. 알파는 변환 안 됨)
+    [1] 노멀    RGBA16_FLOAT  : xyz = 월드 노멀 (노멀맵 적용 후). 8비트면 면이 계단지게 보여서 16비트
+    [2] 재질    RGBA8_UNORM   : rgb = FresnelR0, a = 조명 방식 플래그 (0 기본 / 0.5 그림자·반사 없음(PosNor) / 1 조명 없음)
+    [3] 발광    RGBA16_FLOAT  : rgb = 조명 뒤에 더하는 색 (팀 색, 경계선 등. 음수도 있어서 FLOAT)
+    깊이는 메인 DSV(R24G8_TYPELESS)에 SRV 를 하나 더 붙여 읽는다 → 위치는 깊이 + 역 ViewProj 로 복원
+
+    픽셀당 4 + 8 + 4 + 8 + 깊이 4 = 28바이트, 1920x1080 에서 약 58MB
+    RENDER_PATH_DEFAULT : 시작할 때 렌더 경로. 실행 중 L 키로 순환 (비교 측정용)
+        0 Forward                : 물체를 그리면서 방향광 + 모든 점광원 계산
+        1 Deferred (풀스크린)     : 라이팅 패스 한 번에서 모든 픽셀이 모든 점광원을 돈다
+        2 Deferred (조명 영역)    : 점광원마다 화면에서 덮는 사각형만 그려 가산 블렌딩
+---------------------------------------------------------------------------*/
+#define GBUFFER_COUNT           4
+#define GBUFFER_FORMAT_ALBEDO   DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+#define GBUFFER_FORMAT_NORMAL   DXGI_FORMAT_R16G16B16A16_FLOAT
+#define GBUFFER_FORMAT_MATERIAL DXGI_FORMAT_R8G8B8A8_UNORM
+#define GBUFFER_FORMAT_EMISSIVE DXGI_FORMAT_R16G16B16A16_FLOAT
+#define RENDER_PATH_DEFAULT     2
+
+// 동적 점광원 최대 개수 (CLightMgr → FrameResource 의 StructuredBuffer). 넘치면 버린다
+// P 키 테스트 조명이 최대 1024 개라 포 발사 조명까지 담으려면 여유가 조금 있어야 한다
+#define MAX_POINT_LIGHTS        1100
+
+// HDR 씬 렌더타겟 포맷. 1.0을 넘는 밝기를 그대로 담아 Bloom bright pass가 골라낼 수 있게 한다
+#define HDR_FORMAT              DXGI_FORMAT_R16G16B16A16_FLOAT
+
+/*---------------------------------------------------------------------------
+    스키닝 (3주차)
+
+    본 팔레트는 FrameResource 의 StructuredBuffer<float4x4> 하나에 캐릭터마다 이어 붙인다.
+    캐릭터는 LateTick 에서 자기 몫을 할당받아 쓰고, 그릴 때 그 위치를 DefaultRS slot 10 (루트 SRV t3 space1)에 건다.
+    프레임 리소스마다 버퍼가 따로라서 GPU 가 읽고 있는 이전 프레임 팔레트를 덮어쓰지 않는다.
+    MAX_SKIN_MATRICES : 한 프레임에 올릴 수 있는 뼈 행렬 수 합계 (Mixamo 캐릭터 하나 ≈ 70개 → 100마리 이상)
+---------------------------------------------------------------------------*/
+#define MAX_SKIN_MATRICES       8192

@@ -1,5 +1,34 @@
 #include "Graphic_Dev.h"
 #include "GameInstance.h"
+#include <dxgi1_5.h>    // IDXGIFactory5, DXGI_FEATURE_PRESENT_ALLOW_TEARING
+
+namespace
+{
+    // Flip 모델 창 모드에서는 Present(0, 0)이어도 DWM이 주사율마다 한 번만 화면을 바꾼다.
+    // 주사율 제한 없이 그리려면 스왑체인과 Present 둘 다 tearing을 허용해야 한다.
+    bool s_bAllowTearing = false;
+
+    bool CheckTearingSupport(IDXGIFactory4* pFactory4)
+    {
+        BOOL allowTearing = FALSE;
+        Microsoft::WRL::ComPtr<IDXGIFactory5> factory5;
+        if (SUCCEEDED(pFactory4->QueryInterface(IID_PPV_ARGS(&factory5))))
+        {
+            if (FAILED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allowTearing, sizeof(allowTearing))))
+                allowTearing = FALSE;
+        }
+        return allowTearing == TRUE;
+    }
+
+    // CreateSwapChain과 ResizeBuffers는 같은 플래그를 써야 한다.
+    UINT GetSwapChainFlags()
+    {
+        UINT flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+        if (s_bAllowTearing)
+            flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        return flags;
+    }
+}
 
 IMPLEMENT_SINGLETON(CGraphic_Dev)
 
@@ -7,6 +36,24 @@ CGraphic_Dev::CGraphic_Dev() {};
 
 void CGraphic_Dev::Initialize(WindowInfo windowInfo)
 {
+#if defined(DEBUG) | defined(_DEBUG)
+    // D3D12 디버그 레이어를 활성화 합니다.
+    // [수정 전] 성공 시 Release를 두 번 호출(이중 Release), 실패 시 초기화 안 된 포인터에 Release
+    //{
+    //    ID3D12Debug* debugController;
+    //    if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
+    //        debugController->EnableDebugLayer();  // 디버그 레이어 활성화
+    //        debugController->Release();
+    //    }
+    //    if (debugController != nullptr) debugController->Release();
+    //} // 메모리 누수 디버깅 체크용 코드
+    {
+        Microsoft::WRL::ComPtr<ID3D12Debug> debugController;
+        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController))))
+            debugController->EnableDebugLayer();  // 디버그 레이어 활성화. 스코프를 벗어나면 ComPtr가 Release
+    }
+#endif
+
     if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&m_dxgiFactory))))
         MSG_BOX("Failed to Create : dxgiFactory");
 
@@ -16,10 +63,16 @@ void CGraphic_Dev::Initialize(WindowInfo windowInfo)
         IID_PPV_ARGS(&m_Device)
     );
 
-    Set_WindowInfo(windowInfo);
+#if defined(_DEBUG)
+    Microsoft::WRL::ComPtr<ID3D12InfoQueue> infoQueue;
+    if (SUCCEEDED(m_Device->QueryInterface(IID_PPV_ARGS(&infoQueue))))
+    {
+        infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, TRUE);
+        infoQueue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, TRUE);
+    }
+#endif
 
-    //if (FAILED(m_Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_Fence))))
-    //    MSG_BOX("Failed to Create : Fence");
+    Set_WindowInfo(windowInfo);
 
     m_RtvDescriptorSize = m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);                         
     m_DsvDescriptorSize = m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
@@ -91,7 +144,11 @@ void CGraphic_Dev::CreateSwapChain()
     sd.OutputWindow = m_hMainWnd;
     sd.Windowed = !m_isFullScreen;
     sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    sd.Flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+    s_bAllowTearing = CheckTearingSupport(m_dxgiFactory);
+    sd.Flags = GetSwapChainFlags();
+#if defined(_DEBUG)
+    OutputDebugStringW(s_bAllowTearing ? L"[SwapChain] Tearing supported" : L"[SwapChain] Tearing NOT supported");
+#endif
 
     // 참고: 스왑 체인은 큐를 이용해서 플러시를 수행합니다.
     if(FAILED(m_dxgiFactory->CreateSwapChain(
@@ -104,7 +161,8 @@ void CGraphic_Dev::CreateSwapChain()
 void CGraphic_Dev::CreateRtvAndDsvDescriptorHeaps()
 {
     D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc;
-    rtvHeapDesc.NumDescriptors = SwapChainBufferCount;
+    // 백버퍼 + 엔진 오프스크린 RT(HDR, Bloom 핑퐁 ...) 칸. Engine_Config.h 참고
+    rtvHeapDesc.NumDescriptors = SwapChainBufferCount + RTV_ENGINE_RESERVED;
     rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     rtvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
     rtvHeapDesc.NodeMask = 0;
@@ -160,7 +218,7 @@ void CGraphic_Dev::OnResize()
         SwapChainBufferCount,
         m_ClientWidth, m_ClientHeight,
         m_BackBufferFormat,
-        DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH))))
+        GetSwapChainFlags()))))
         MSG_BOX("Failed to ResizeBuffer");
 
     m_CurrBackBuffer = 0;
@@ -238,31 +296,6 @@ void CGraphic_Dev::OnResize()
     m_ScissorRect = { 0, 0, m_ClientWidth, m_ClientHeight };
 }
 
-//void CGraphic_Dev::FlushCommandQueue()
-//{
-//    m_CurrentFence++;
-//
-//    // 커맨드들의 처리는 GPU에서 진행되기 때문에 언제 커맨드들이 처리됬는지를 CPU에서 알기 힘듭니다.
-//    // 그러므로 모든 커맨드가 처리됬을 때 새 펜스 지점을 설정하는 인스트럭션을 커맨드 큐에 추가합니다.
-//    // Signal()을 호출하기 전에 제출한 커맨드들이 처리되기 전까지 새 펜스 지점은 설정되지 않습니다.
-//    if (FAILED(m_CommandQueue->Signal(m_Fence, m_CurrentFence)))
-//        MSG_BOX("Failed to Signal : Fence");
-//
-//    // GPU가 새 펜스 지점까지의 명령들을 완료할 때까지 기다립니다.
-//    if (m_Fence->GetCompletedValue() < m_CurrentFence)
-//    {
-//        HANDLE eventHandle = CreateEventEx(nullptr, nullptr, 0, EVENT_ALL_ACCESS);
-//
-//        // GPU가 새 펜스 지점에 도달했으면 이벤트를 발동시킵니다.
-//        if (FAILED(m_Fence->SetEventOnCompletion(m_CurrentFence, eventHandle)))
-//            MSG_BOX("Failed to Create : Event");
-//
-//        // GPU가 새 펜스를 설정하고 이벤트가 발동될때까지 기다립니다.
-//        WaitForSingleObject(eventHandle, INFINITE);
-//        CloseHandle(eventHandle);
-//    }
-//}
-
 ID3D12Resource* CGraphic_Dev::CurrentBackBuffer() const
 {
     return m_SwapChainBuffer[m_CurrBackBuffer];
@@ -279,6 +312,15 @@ D3D12_CPU_DESCRIPTOR_HANDLE CGraphic_Dev::CurrentBackBufferView() const
 D3D12_CPU_DESCRIPTOR_HANDLE CGraphic_Dev::DepthStencilView() const
 {
     return m_DsvHeap->GetCPUDescriptorHandleForHeapStart();
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE CGraphic_Dev::EngineRtv(UINT slot) const
+{
+    assert(slot < RTV_ENGINE_RESERVED);
+    return CD3DX12_CPU_DESCRIPTOR_HANDLE(
+        m_RtvHeap->GetCPUDescriptorHandleForHeapStart(),
+        SwapChainBufferCount + slot,
+        m_RtvDescriptorSize);
 }
 
 void CGraphic_Dev::LogAdapters()
@@ -356,7 +398,7 @@ void CGraphic_Dev::LogOutputDisplayModes(IDXGIOutput* output, DXGI_FORMAT format
     }
 }
 
-void CGraphic_Dev::Set_BackBuffer_and_DSV()
+void CGraphic_Dev::Set_BackBuffer_and_DSV(bool clearDepth)
 {
     // 리소스의 상태를 렌더링을 할 수 있도록 변경합니다.
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(CurrentBackBuffer(),
@@ -369,7 +411,8 @@ void CGraphic_Dev::Set_BackBuffer_and_DSV()
 
     // 백 버퍼와 뎁스 버퍼를 클리어 합니다.
     m_CommandList->ClearRenderTargetView(CurrentBackBufferView(), Colors::LightSteelBlue, 0, nullptr);
-    m_CommandList->ClearDepthStencilView(DepthStencilView(), D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
+    if (clearDepth)
+        m_CommandList->ClearDepthStencilView(DepthStencilView(), D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
 
     // 어디에 렌더링을 할지 설정합니다.
     m_CommandList->OMSetRenderTargets(1, &CurrentBackBufferView(), true, &DepthStencilView());
@@ -390,7 +433,16 @@ void CGraphic_Dev::Present()
     m_CommandQueue->ExecuteCommandLists(1, cmdLists);
 
     // 백 버퍼와 프론트 버퍼를 교체합니다.
-    m_SwapChain->Present(0, 0);
+    // ALLOW_TEARING은 창 모드에서만 쓸 수 있다. 전체 화면(exclusive)에서 넘기면 Present가 실패한다.
+    UINT presentFlags = 0;
+    if (s_bAllowTearing)
+    {
+        BOOL bFullscreen = FALSE;
+        m_SwapChain->GetFullscreenState(&bFullscreen, nullptr);
+        if (!bFullscreen)
+            presentFlags |= DXGI_PRESENT_ALLOW_TEARING;
+    }
+    m_SwapChain->Present(0, presentFlags);
     m_CurrBackBuffer = (m_CurrBackBuffer + 1) % SwapChainBufferCount;
 
 }
@@ -410,17 +462,18 @@ void CGraphic_Dev::Free()
     Safe_Release(m_CommandListAlloc);
     Safe_Release(m_CommandQueue);
 
+#if defined(_DEBUG)
+    // Device를 놓기 직전에 아직 살아 있는 D3D 객체를 종류별로 출력한다.
+    // 프로세스 종료 시의 자동 보고(simple reporting)는 주소만 나와서 원인을 찾기 어렵다.
+    // 여기서 Device 자신은 항상 보인다(m_Device + 이 QueryInterface 참조). 그 외의 객체가 누수 후보다
+    {
+        Microsoft::WRL::ComPtr<ID3D12DebugDevice> debugDevice;
+        if (m_Device && SUCCEEDED(m_Device->QueryInterface(IID_PPV_ARGS(&debugDevice))))
+            debugDevice->ReportLiveDeviceObjects(D3D12_RLDO_DETAIL | D3D12_RLDO_IGNORE_INTERNAL);
+    }
+#endif
+
     Safe_Release(m_Device);
     Safe_Release(m_dxgiFactory);
-//#if defined(DEBUG) | defined(_DEBUG)
-    // D3D12 디버그 레이어를 활성화 합니다.
-    {
-        ID3D12Debug* debugController;
-        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
-            debugController->EnableDebugLayer();  // 디버그 레이어 활성화
-            debugController->Release();
-        }
-        if (debugController != nullptr) debugController->Release();
-    } // 메모리 누수 디버깅 체크용 코드
-//#endif
+
 }

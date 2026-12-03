@@ -51,6 +51,23 @@ Texture2D gTextureMaps[500] : register(t2);
 StructuredBuffer<MaterialData> gMaterialData : register(t0, space1);
 StructuredBuffer<InstanceData> gInstanceData : register(t1, space1);
 
+#ifdef SKINNED
+// Week 3 skinning. Bone palette of the character being drawn (DefaultRS slot 10, root SRV).
+// gBonePalette[i] = Offset[i] * Global[i]: mesh space -> bone space -> posed model space.
+// Transposed on the CPU like every other matrix here (HLSL default is column_major).
+StructuredBuffer<float4x4> gBonePalette : register(t3, space1);
+
+// Blend the (up to) 4 bone matrices by weight, then transform the vertex once.
+// Same result as transforming by each bone and blending the positions, but one mul per attribute.
+float4x4 SkinMatrix(uint4 boneIndices, float4 boneWeights)
+{
+    return gBonePalette[boneIndices.x] * boneWeights.x
+         + gBonePalette[boneIndices.y] * boneWeights.y
+         + gBonePalette[boneIndices.z] * boneWeights.z
+         + gBonePalette[boneIndices.w] * boneWeights.w;
+}
+#endif
+
 
 SamplerState gsamPointWrap : register(s0);
 SamplerState gsamPointClamp : register(s1);
@@ -75,8 +92,81 @@ cbuffer cbPerObject : register(b0)
     float4 gTrackSagB;      // road wheel 5..7, w = on/off
     float4 gTrackParam;     // x = front wheel local x, y = rear wheel local x,
                             // z = wheel axle line local z, w = top run local z
-
+    float4 gTrackLink;      // track link movement: x = phase in links [0, 1), y = link count,
+                            // z = first float of this track in gTrackRig, w = on/off
 };
+
+// Tank track rig, one buffer for every tank (CGameInstance::Create_TrackRigBuffer, DefaultRS slot 11).
+// Per track, in floats: raw pin path (x, z) * count | even pin path (x, z) * count | anchor per vertex.
+StructuredBuffer<float> gTrackRig : register(t4, space1);
+
+//---------------------------------------------------------------------------------------
+// Makes the track look like it is turning by sliding every link along the track loop.
+// (Same method as C:\Dev\DX12Lab Shaders/TrackDeform.hlsl, but in the vertex shader and in
+//  this engine's track-local space: x = length (+ towards the back), z = height (+ down).)
+//
+// The M1A2 track is ~3300 separately modelled pieces, and the UVs repeat per link, so a UV
+// scroll would only slide the texture inside each link. Instead each piece is moved as a
+// rigid body along the loop of link pins. Links repeat every pitch, so moving by the
+// fractional part of (distance / pitch) is enough: when the phase wraps 1 -> 0 every link
+// is exactly where the next one was, and the picture continues seamlessly.
+//
+// "anchor" = where the piece sits on the loop, counted in links (not metres), so moving by
+// exactly 1 lands on the next link even around the sprocket and the idler.
+// The source mesh has uneven link spacing (bunched links and a two-link gap on the top run),
+// so pieces go FROM the raw pin path TO an evenly re-spaced path; that fixes the rest pose
+// and the motion in one step (baked by Client/Tools/TrackRigBaker).
+//---------------------------------------------------------------------------------------
+float2 TrackPin(uint pathBase, int count, int i)
+{
+    const int k = ((i % count) + count) % count;    // closed loop: wrap the pin number
+    return float2(gTrackRig[pathBase + k * 2], gTrackRig[pathBase + k * 2 + 1]);
+}
+
+// Point and direction at loop position u (in links). The point is a straight lerp between
+// pins; the direction blends per-pin directions so links do not kink at every pin on the curves.
+void TrackSamplePath(uint pathBase, int count, float u, out float2 position, out float2 tangent)
+{
+    const float cell = floor(u);
+    const int   i    = (int)cell;
+    const float t    = u - cell;
+
+    position = lerp(TrackPin(pathBase, count, i), TrackPin(pathBase, count, i + 1), t);
+
+    const float2 tangentA = normalize(TrackPin(pathBase, count, i + 1) - TrackPin(pathBase, count, i - 1));
+    const float2 tangentB = normalize(TrackPin(pathBase, count, i + 2) - TrackPin(pathBase, count, i));
+    tangent = normalize(lerp(tangentA, tangentB, t));
+}
+
+// Rotates v by the rotation that turns direction 'from' into direction 'to' (2D).
+float2 TrackRotateLike(float2 v, float2 from, float2 to)
+{
+    const float c = dot(from, to);
+    const float s = from.x * to.y - from.y * to.x;
+    return float2(v.x * c - v.y * s, v.x * s + v.y * c);
+}
+
+void TrackLinkMove(uint vertexID, inout float3 posL, inout float3 normalL, inout float3 tangentL)
+{
+    if (gTrackLink.w < 0.5f)
+        return;
+
+    const int  count      = (int)gTrackLink.y;
+    const uint rawBase    = (uint)gTrackLink.z;
+    const uint evenBase   = rawBase + (uint)count * 2;
+    const uint anchorBase = rawBase + (uint)count * 4;
+
+    // The piece moves as one rigid body: every vertex of it has the same anchor.
+    const float anchor = gTrackRig[anchorBase + vertexID];
+
+    float2 fromPosition, fromTangent, toPosition, toTangent;
+    TrackSamplePath(rawBase,  count, anchor,                fromPosition, fromTangent);
+    TrackSamplePath(evenBase, count, anchor + gTrackLink.x, toPosition,   toTangent);
+
+    posL.xz     = toPosition + TrackRotateLike(posL.xz - fromPosition, fromTangent, toTangent);
+    normalL.xz  = TrackRotateLike(normalL.xz,  fromTangent, toTangent);
+    tangentL.xz = TrackRotateLike(tangentL.xz, fromTangent, toTangent);
+}
 
 //---------------------------------------------------------------------------------------
 // Bends the tank track so its bottom run follows the road wheels.
@@ -145,6 +235,74 @@ cbuffer cbPass : register(b1)
     // are spot lights for a maximum of MaxLights per object.
     Light gLights[MaxLights];
 };
+
+cbuffer cbDebug : register(b2)
+{ uint gDebugMode; }
+
+//---------------------------------------------------------------------------------------
+// Linear workflow (gamma correction)
+// Color textures and the sky cube map are stored in sRGB (gamma ~2.2, more precision in the
+// darks for the eye). Lighting math (N.L, adding lights, blending) is only correct on linear
+// values, so color samples are decoded here, everything is lit / blended / tonemapped in
+// linear space, and CompositePS encodes back to sRGB right before the back buffer.
+// Normal maps, roughness, depth etc. are data, not color: never decode those.
+// (Exact sRGB curve: a short linear piece near black + a 2.4 power. ~= pow(c, 2.2))
+//---------------------------------------------------------------------------------------
+float3 SRGBToLinear(float3 c)
+{
+    return (c <= 0.04045f) ? c / 12.92f : pow(max((c + 0.055f) / 1.055f, 0.0f), 2.4f);
+}
+
+float3 LinearToSRGB(float3 c)
+{
+    c = saturate(c);
+    return (c <= 0.0031308f) ? c * 12.92f : 1.055f * pow(c, 1.0f / 2.4f) - 0.055f;
+}
+
+//---------------------------------------------------------------------------------------
+// Deferred G-Buffer (Engine_Config.h GBUFFER_*). Written by Default.hlsl / Default3.hlsl
+// with GBUFFER defined, read by DeferredLighting.hlsl.
+//   SV_Target0 albedo   RGBA8   : rgb = diffuse albedo, a = shininess
+//   SV_Target1 normal   RGBA16F : xyz = world normal (after normal mapping, not renormalized,
+//                                 same value the forward path feeds into ComputeLighting)
+//   SV_Target2 material RGBA8   : rgb = FresnelR0, a = lighting flag below
+//   SV_Target3 emissive RGBA16F : rgb = color added after lighting (team tint, border line)
+//---------------------------------------------------------------------------------------
+struct GBufferOut
+{
+    float4 Albedo   : SV_Target0;
+    float4 Normal   : SV_Target1;
+    float4 Material : SV_Target2;
+    float4 Emissive : SV_Target3;
+};
+
+// Lighting flag in material.a. RGBA8 stores 0.5 as 128/255, so the reader compares with 0.25 / 0.75.
+#define GBUFFER_FLAG_LIT        0.0f    // shadow + lights + cube map reflection (Default.hlsl)
+#define GBUFFER_FLAG_NO_SHADOW  0.5f    // lights only, no shadow, no reflection (Default3.hlsl = PosNor)
+#define GBUFFER_FLAG_UNLIT      1.0f    // emissive only (the blue border line)
+
+//---------------------------------------------------------------------------------------
+// Dynamic point lights (CLightMgr: muzzle flash, explosion, P-key test lights).
+// One buffer, read by every render path:
+//   Forward          : DefaultRS slot 8 (count) / slot 9 (buffer), looped in Default/Default3 PS
+//   Deferred (1)     : DeferredLightingRS slot 6 / 7, looped in the fullscreen lighting pass
+//   Deferred (2)     : same slots, one screen rect per light (DeferredLighting.hlsl POINT_LIGHT_VOLUME)
+// The renderer sets the count to 0 for the paths that should not loop here.
+//---------------------------------------------------------------------------------------
+StructuredBuffer<Light> gPointLights : register(t2, space1);
+
+cbuffer cbPointLights : register(b3)
+{
+    uint gPointLightCount;
+};
+
+float3 AccumulatePointLights(Material mat, float3 pos, float3 normal, float3 toEye)
+{
+    float3 result = 0.0f;
+    for (uint i = 0; i < gPointLightCount; ++i)
+        result += ComputePointLight(gPointLights[i], mat, pos, normal, toEye);
+    return result;
+}
 
 //---------------------------------------------------------------------------------------
 // Transforms a normal map sample to world space.

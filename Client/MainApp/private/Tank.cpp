@@ -11,6 +11,8 @@
 #include "AirDrop.h"
 #include "FMOD_Manager.h"
 #include "Camera_Free.h"
+#include "Terrain.h"
+#include "OfflineMatch.h"
 
 
 
@@ -51,45 +53,67 @@ HRESULT CTank::Initialize_Prototype()
 	matindex = CGameInstance::Get_Instance()->Get_Mat_Size();
 
 	MaterialData mat{};
-	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glacis_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Glacis_Plate_Base_color.dds"));
-	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glacis_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Glacis_Plate_Normal.dds"));
+	//mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glacis_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Glacis_Plate_Base_color.dds"));
+	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glacis_D", L"../bin/Models/TankDDS/M1A2_Glacis_Plate_Base_color.dds");
+	//mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glacis_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Glacis_Plate_Normal.dds"));
+	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glacis_N", L"../bin/Models/TankDDS/M1A2_Glacis_Plate_Normal.dds");
 	CGameInstance::Get_Instance()->Add_Material("Tank_Glacis", mat);
 
-	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glass_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Glass_Base_color.dds"));
-	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glass_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Glass_Normal.dds"));
+	//mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glass_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Glass_Base_color.dds"));
+	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glass_D", L"../bin/Models/TankDDS/M1A2_Glass_Base_color.dds");
+	//mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glass_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Glass_Normal.dds"));
+	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Glass_N", L"../bin/Models/TankDDS/M1A2_Glass_Normal.dds");
 	CGameInstance::Get_Instance()->Add_Material("Tank_Glass", mat);
 
-	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Fence_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Fences_Base_color.dds"));
-	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Fence_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Fences_Normal.dds"));
+	//mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Fence_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Fences_Base_color.dds"));
+	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Fence_D", L"../bin/Models/TankDDS/M1A2_Fences_Base_color.dds");
+	//mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Fence_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Fences_Normal.dds"));
+	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Fence_N", L"../bin/Models/TankDDS/M1A2_Fences_Normal.dds");
 	CGameInstance::Get_Instance()->Add_Material("Tank_Fence", mat);
 
-	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Wheels_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Wheels_Base_color.dds"));
-	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Wheels_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Wheels_Normal.dds"));
+	//mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Wheels_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Wheels_Base_color.dds"));
+	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Wheels_D", L"../bin/Models/TankDDS/M1A2_Wheels_Base_color.dds");
+	//mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Wheels_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Wheels_Normal.dds"));
+	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Wheels_N", L"../bin/Models/TankDDS/M1A2_Wheels_Normal.dds");
 	CGameInstance::Get_Instance()->Add_Material("Tank_Wheels", mat);
 
-	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Turret_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Turret_Base_color.dds"));
-	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Turret_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Turret_Normal.dds"));
+	//mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Turret_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Turret_Base_color.dds"));
+	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Turret_D", L"../bin/Models/TankDDS/M1A2_Turret_Base_color.dds");
+	//mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Turret_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Turret_Normal.dds"));
+	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Turret_N", L"../bin/Models/TankDDS/M1A2_Turret_Normal.dds");
 	CGameInstance::Get_Instance()->Add_Material("Tank_Turret", mat);
 
-	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_W_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_W_Base_Base_color.dds"));
-	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_W_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_W_Base_Normal.dds"));
+	//mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_W_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_W_Base_Base_color.dds"));
+	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_W_D", L"../bin/Models/TankDDS/M1A2_W_Base_Base_color.dds");
+	//mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_W_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_W_Base_Normal.dds"));
+	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_W_N", L"../bin/Models/TankDDS/M1A2_W_Base_Normal.dds");
 	CGameInstance::Get_Instance()->Add_Material("Tank_W", mat);
 
-	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Sprocket_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Sprocket_Base_color.dds"));
-	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Sprocket_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Sprocket_Normal.dds"));
+	//mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Sprocket_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Sprocket_Base_color.dds"));
+	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Sprocket_D", L"../bin/Models/TankDDS/M1A2_Sprocket_Base_color.dds");
+	//mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Sprocket_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Sprocket_Normal.dds"));
+	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Sprocket_N", L"../bin/Models/TankDDS/M1A2_Sprocket_Normal.dds");
 	CGameInstance::Get_Instance()->Add_Material("Tank_Sprocket", mat);
 
-	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Tracks_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Tracks_Base_color.dds"));
-	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Tracks_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Tracks_Normal.dds"));
+	//mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Tracks_D", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Tracks_Base_color.dds"));
+	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Tracks_D", L"../bin/Models/TankDDS/M1A2_Tracks_Base_color.dds");
+	//mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Tracks_N", CTexture::Create(L"../bin/Models/TankDDS/M1A2_Tracks_Normal.dds"));
+	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_Tracks_N", L"../bin/Models/TankDDS/M1A2_Tracks_Normal.dds");
 	CGameInstance::Get_Instance()->Add_Material("Tank_Tracks", mat);
 
-	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M250_D", CTexture::Create(L"../bin/Models/TankDDS/M2-50_Base_color.dds"));
-	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M250_N", CTexture::Create(L"../bin/Models/TankDDS/M2-50_Normal.dds"));
+	//mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M250_D", CTexture::Create(L"../bin/Models/TankDDS/M2-50_Base_color.dds"));
+	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M250_D", L"../bin/Models/TankDDS/M2-50_Base_color.dds");
+	//mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M250_N", CTexture::Create(L"../bin/Models/TankDDS/M2-50_Normal.dds"));
+	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M250_N", L"../bin/Models/TankDDS/M2-50_Normal.dds");
 	CGameInstance::Get_Instance()->Add_Material("Tank_M250", mat);
 
-	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M240P_D", CTexture::Create(L"../bin/Models/TankDDS/M240P_Base_color.dds"));
-	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M240P_N", CTexture::Create(L"../bin/Models/TankDDS/M240P_Normal.dds"));
+	//mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M240P_D", CTexture::Create(L"../bin/Models/TankDDS/M240P_Base_color.dds"));
+	mat.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M240P_D", L"../bin/Models/TankDDS/M240P_Base_color.dds");
+	//mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M240P_N", CTexture::Create(L"../bin/Models/TankDDS/M240P_Normal.dds"));
+	mat.NormalMapIndex = CGameInstance::Get_Instance()->Add_Texture("Tank_M240P_N", L"../bin/Models/TankDDS/M240P_Normal.dds");
 	CGameInstance::Get_Instance()->Add_Material("Tank_M240P", mat);
+
+	Load_TrackRig();	/* 궤도 링크 이동용 리그 (모든 탱크가 같은 GPU 버퍼를 쓴다) */
 
 	return S_OK;
 }
@@ -124,7 +148,8 @@ void CTank::Initialize_For_PosinQuad()
 	m_CBBindingQuad = (CBBinding*)m_GameInstance->Get_Component("CBBindingCom", nullptr);
 	MaterialData mat{};
 
-	mat.DiffuseMapIndex = m_GameInstance->Add_Texture("Posin", CTexture::Create(L"../bin/Models/FinalUI/cross.dds"));
+	//mat.DiffuseMapIndex = m_GameInstance->Add_Texture("Posin", CTexture::Create(L"../bin/Models/FinalUI/cross.dds"));
+	mat.DiffuseMapIndex = m_GameInstance->Add_Texture("Posin", L"../bin/Models/FinalUI/cross.dds");
 
 	m_CBBindingQuad->Set_MaterialIndex(m_GameInstance->Add_Material("PosinMat", mat));
 
@@ -138,6 +163,7 @@ void CTank::Initialize_For_PosinQuad()
 void CTank::Tick(float fTimeDelta)
 {
 	if (_myPlayer) {
+		Update_TestPointLights();
 		UpdateAirDropCooldown(fTimeDelta);
 		_shootTimer += fTimeDelta;
 
@@ -184,6 +210,10 @@ void CTank::Tick(float fTimeDelta)
 
 void CTank::LateTick(float fTimeDelta)
 {
+
+	/* 남의 탱크가 파괴된 동안은 그리지 않는다 (싱글플레이 AI. 멀티의 남의 탱크는 _isSpawn 이 늘 true 라 그대로) */
+	if (!_myPlayer && !_isSpawn)
+		return;
 
 	__super::LateTick(fTimeDelta);
 
@@ -582,15 +612,19 @@ void CTank::Request_Air_Drop()
 
 	if (!_airdropMode) return;     // 모드일 때만 입력 처리
 	if (!_airdropReady) return;    // 쿨타임 중 차단
-	if (!Network_Manager::GetInstance()->isConnected()) return;
 
 	for (uint8 slot = 1; slot <= 9; ++slot)
 	{
 		char key = '0' + slot; // '1'~'9'
 		if (m_GameInstance->Key_Down(key))
 		{
-			auto sendBuffer = ClientPacketHandler::Make_C_AIRDROP(slot); // 숫자 그대로
-			Network_Manager::GetInstance()->Send(sendBuffer);
+			if (Network_Manager::GetInstance()->isConnected())
+			{
+				auto sendBuffer = ClientPacketHandler::Make_C_AIRDROP(slot); // 숫자 그대로
+				Network_Manager::GetInstance()->Send(sendBuffer);
+			}
+			else	// 싱글플레이: 서버의 CreateBomb 을 COfflineMatch 가 대신한다 (폭격기 + 폭탄 12개)
+				COfflineMatch::Get_Instance()->Request_AirDrop(Network_Manager::GetInstance()->GetMyTankIndex(), slot);
 
 			// 쿨타임 시작
 			_airdropReady = false;
@@ -636,7 +670,7 @@ void CTank::UpdateAirDropCooldown(float dt)
 bool CTank::CanEnterAirDropMode() const
 {
 	if (!_isSpawn) return false;
-	if (!Network_Manager::GetInstance()->isConnected()) return true;
+	/* 예전엔 오프라인이면 쿨타임 없이 true 였다(UI 확인용). 이제 싱글에서도 폭탄이 실제로 떨어지므로 쿨타임을 지킨다 */
 	if (!_airdropReady) return false;
 	//if (Network_Manager::GetInstance()->MyControlTarget != CONTROL_POSIN) return false;
 	return true;
@@ -713,6 +747,9 @@ void CTank::Master_Pos_KeyInput()
 					((CUIReloading*)m_GameInstance->GetGameObject("UI", UI_RELOADING))->Set_Reloading();
 					dynamic_cast<CCamera_Free*>(m_GameInstance->GetGameObject("Camera", 0))->StartShake(0.7f, 0.7f, 40.f);
 					
+				}
+				else {
+					Shoot_Offline();	// 싱글플레이: 서버 없이 바로 발사
 				}
 				_shootTimer = 0.f; // 타이머 초기화
 			}
@@ -801,6 +838,9 @@ void CTank::POSU_Pos_KeyInput()
 					SendShootDataToServer();
 					((CUIReloading*)m_GameInstance->GetGameObject("UI", UI_RELOADING))->Set_Reloading();
 					dynamic_cast<CCamera_Free*>(m_GameInstance->GetGameObject("Camera", 0))->StartShake(0.7f, 0.7f, 40.f);
+				}
+				else {
+					Shoot_Offline();	// 싱글플레이: 서버 없이 바로 발사
 				}
 
 				_shootTimer = 0.f;
@@ -1037,6 +1077,150 @@ namespace
 	   M1A2 궤도 메쉬를 실측한 값이고, 모델을 바꾸면 다시 재야 한다.
 	   (바닥런은 0.81 인데, 바퀴 축 높이는 바퀴 본에서 직접 구하므로 상수가 필요 없다) */
 	const float TRACK_TOP_RUN_Z = -0.38f;
+
+	/* 바퀴 회전 · 궤도 링크 이동 (12/2) */
+	const _uint END_WHEEL_MESH[2][2] = { { 4, 14 }, { 3, 13 } };	/* [좌/우][앞 유동륜 Wheel_029·028, 뒤 구동륜 Sprocket] */
+	const float ROAD_WHEEL_RADIUS = 0.33f;	/* 로드휠·유동륜 메시 지름 0.66 (실측) */
+	const float SPROCKET_RADIUS   = 0.37f;	/* 구동륜 메시 지름 0.74 (실측) */
+	const float TRACK_HALF_WIDTH  = 1.62f;	/* 좌우 궤도 중심의 x (모델 바퀴 x = ±1.61 ~ 1.63) */
+
+	/* TankTrackRig.bin 에서 읽은 궤도별 정보. 버퍼는 모든 탱크가 같이 쓴다 (CGameInstance 소유) */
+	struct TRACKRIG
+	{
+		bool	isReady = false;
+		_uint	iLinkCount[2] = {};
+		float	fPitch[2] = {};
+		_uint	iBase[2] = {};		/* gTrackRig 안에서 이 궤도가 시작하는 float 번호 */
+	};
+	TRACKRIG g_TrackRig;
+
+	float Frac(float x) { return x - floorf(x); }
+}
+
+/*  궤도 리그(링크 핀 경로 + 정점별 경로 위치)를 읽어 GPU 버퍼로 올린다. 굽는 도구: Client/Tools/TrackRigBaker
+	파일이 없으면 궤도는 예전처럼 서 있고(링크 이동만 꺼짐) 바퀴는 그대로 돈다. */
+void CTank::Load_TrackRig()
+{
+	static bool s_isTried = false;
+	if (s_isTried)
+		return;
+	s_isTried = true;
+
+	std::ifstream fin("../bin/Models/Tank/TankTrackRig.bin", std::ios::binary);
+	if (!fin.is_open())
+	{
+		OutputDebugStringA("[Tank] TankTrackRig.bin not found - track links will not move (run Client/Tools/TrackRigBaker)\n");
+		return;
+	}
+
+	char		szMagic[4] = {};
+	uint32_t	iVersion = 0, iTrackCount = 0;
+	fin.read(szMagic, 4);
+	fin.read(reinterpret_cast<char*>(&iVersion), 4);
+	fin.read(reinterpret_cast<char*>(&iTrackCount), 4);
+	if (!fin || memcmp(szMagic, "TRIG", 4) != 0 || iVersion != 1 || iTrackCount != 2)
+		return;
+
+	/* 궤도마다 [원본 경로 (x, z) × 링크 수][고른 경로 × 링크 수][정점마다 경로 위치] 를 이어 붙인다 (Common.hlsl 과 같은 배치) */
+	std::vector<float> Data;
+	TRACKRIG Rig;
+	for (uint32_t t = 0; t < iTrackCount; ++t)
+	{
+		uint32_t iMesh = 0, iLinks = 0, iVertices = 0;
+		float fPitch = 0.f;
+		fin.read(reinterpret_cast<char*>(&iMesh), 4);
+		fin.read(reinterpret_cast<char*>(&iLinks), 4);
+		fin.read(reinterpret_cast<char*>(&fPitch), 4);
+		fin.read(reinterpret_cast<char*>(&iVertices), 4);
+
+		const int iSide = (iMesh == TRACK_MESH[0]) ? 0 : (iMesh == TRACK_MESH[1]) ? 1 : -1;
+		if (!fin || iSide < 0 || iLinks < 4 || fPitch <= 0.f)
+			return;
+
+		Rig.iBase[iSide] = static_cast<_uint>(Data.size());
+		Rig.iLinkCount[iSide] = iLinks;
+		Rig.fPitch[iSide] = fPitch;
+
+		const size_t iOld = Data.size();
+		const size_t iCount = size_t(iLinks) * 4 + iVertices;
+		Data.resize(iOld + iCount);
+		fin.read(reinterpret_cast<char*>(Data.data() + iOld), std::streamsize(iCount * sizeof(float)));
+	}
+	if (!fin)
+		return;
+
+	if (FAILED(CGameInstance::Get_Instance()->Create_TrackRigBuffer(Data.data(), Data.size() * sizeof(float))))
+		return;
+
+	Rig.isReady = true;
+	g_TrackRig = Rig;
+}
+
+/*  이번 프레임 좌우 궤도가 지나간 거리 = 차체 전진 거리 ± 회전각 × 궤도 반폭.
+	제자리 선회면 두 궤도가 반대로 돈다. 위상은 [0, 1) 로만 들고 있어서 오래 달려도 float 정밀도가 줄지 않는다.
+	★ 물리 바퀴 각도(DX12Lab 은 Jolt 바퀴 각도를 썼다)가 아니라 차체 이동량에서 구한다.
+	  여기 PhysX 차량은 내 탱크 하나뿐이라, 이렇게 해야 남의 탱크와 싱글 AI 도 같은 코드로 바퀴가 돈다. */
+void CTank::Update_Track_Motion(_fmatrix ChassisWorld)
+{
+	const _vector vPos  = ChassisWorld.r[3];
+	const _vector vUp   = XMVector3Normalize(ChassisWorld.r[1]);
+	const _vector vLook = XMVector3Normalize(ChassisWorld.r[2]);
+	const float fScale  = XMVectorGetX(XMVector3Length(ChassisWorld.r[0]));
+
+	const _vector vPrevPos  = XMLoadFloat3(&m_vPrevChassisPos);
+	const _vector vPrevLook = XMLoadFloat3(&m_vPrevChassisLook);
+	const bool wasReady = m_isTrackMotionReady;
+
+	XMStoreFloat3(&m_vPrevChassisPos, vPos);
+	XMStoreFloat3(&m_vPrevChassisLook, vLook);
+	m_isTrackMotionReady = true;
+
+	const _vector vDelta = vPos - vPrevPos;
+	if (!wasReady || fScale < 1e-4f || XMVectorGetX(XMVector3Length(vDelta)) > 20.f)	// 첫 프레임 · 리스폰 순간이동
+		return;
+
+	const float fForward = XMVectorGetX(XMVector3Dot(vDelta, vLook)) / fScale;			// 모델 단위
+	const float fTurn = atan2f(XMVectorGetX(XMVector3Dot(XMVector3Cross(vPrevLook, vLook), vUp)),
+		XMVectorGetX(XMVector3Dot(vPrevLook, vLook)));								// + = 오른쪽으로 돎
+
+	/* 오른쪽으로 돌면 바깥쪽인 왼쪽 궤도가 더 많이 간다 */
+	const float fSide[2] = { fForward + fTurn * TRACK_HALF_WIDTH, fForward - fTurn * TRACK_HALF_WIDTH };
+
+	for (int iSide = 0; iSide < 2; ++iSide)
+	{
+		m_fWheelSpin[iSide] = fmodf(m_fWheelSpin[iSide] + fSide[iSide] / ROAD_WHEEL_RADIUS, XM_2PI);
+		if (g_TrackRig.isReady)
+			m_fTrackPhase[iSide] = Frac(m_fTrackPhase[iSide] + fSide[iSide] / g_TrackRig.fPitch[iSide]);
+	}
+}
+
+/*  바퀴를 차축(모델공간 X)으로 굴린다. 바퀴 메시 원점이 바퀴 중심(로컬 x, z = 0)이라 뼈 원점을 지나는 축으로 돌리면 된다.
+	행 벡터 규칙: v × (쉴 때 회전) × RotX(각도) + 쉴 때 위치. 각도가 늘면 바퀴 윗면이 +z(앞)로 간다 = 전진할 때 구르는 방향 */
+_matrix CTank::Spin_Wheel(_fmatrix RestMatrix, float fAngle) const
+{
+	_matrix Spun = RestMatrix;
+	Spun.r[3] = XMVectorSet(0.f, 0.f, 0.f, 1.f);
+	Spun = Spun * XMMatrixRotationX(fAngle);
+	Spun.r[3] = RestMatrix.r[3];
+	return Spun;
+}
+
+/*  유동륜·구동륜(부모 = 차체 뼈)은 뼈 변환을 바꿔 두면 Invalidate_Bones 가 차체와 곱한다 → 반드시 그 전에 부를 것.
+	궤도 링크 상수: x 위상, y 링크 수, z 버퍼 안 시작 위치, w 켜기 */
+void CTank::Apply_End_Wheels_And_Links()
+{
+	for (int iSide = 0; iSide < 2; ++iSide)
+	{
+		const float fIdlerAngle = m_fWheelSpin[iSide];
+		const float fSprocketAngle = m_fWheelSpin[iSide] * (ROAD_WHEEL_RADIUS / SPROCKET_RADIUS);	// 같은 궤도 속도, 반지름이 다름
+
+		m_VIBuffer->Set_Transform_Matrix(END_WHEEL_MESH[iSide][0] + 3, Spin_Wheel(XMLoadFloat4x4(&m_EndWheelRest[iSide][0]), fIdlerAngle));
+		m_VIBuffer->Set_Transform_Matrix(END_WHEEL_MESH[iSide][1] + 3, Spin_Wheel(XMLoadFloat4x4(&m_EndWheelRest[iSide][1]), fSprocketAngle));
+
+		m_VIBuffer->Set_TrackLink(TRACK_MESH[iSide], g_TrackRig.isReady
+			? _float4(m_fTrackPhase[iSide], float(g_TrackRig.iLinkCount[iSide]), float(g_TrackRig.iBase[iSide]), 1.f)
+			: _float4(0.f, 0.f, 0.f, 0.f));
+	}
 }
 
 void CTank::Ready_Track_Sag()
@@ -1070,6 +1254,10 @@ void CTank::Ready_Track_Sag()
 		/* 바퀴 축 높이(fWheelLineZ)부터 아래로는 궤도가 바퀴를 100% 따라가야 바퀴를 품는다.
 		   그 위(윗런 쪽)로만 서서히 0 으로 뺀다. */
 		m_TrackParam[iSide] = _float4(fFrontX, fRearX, fWheelLineZ, TRACK_TOP_RUN_Z);
+
+		/* 유동륜·구동륜도 쉴 때 행렬을 받아 둔다 (Apply_End_Wheels_And_Links 가 매 프레임 덮어쓰므로) */
+		for (int k = 0; k < 2; ++k)
+			XMStoreFloat4x4(&m_EndWheelRest[iSide][k], m_VIBuffer->Get_TransformMatrix(END_WHEEL_MESH[iSide][k]));
 	}
 
 	m_isTrackSagReady = true;
@@ -1088,6 +1276,8 @@ void CTank::Update_Wheels_And_Track(_fmatrix ChassisWorld, const _matrix* pPhysX
 	   궤도도 똑같은 값으로 구부리므로 둘이 절대 어긋나지 않는다. */
 	const _matrix ChassisInverse = XMMatrixInverse(nullptr, ChassisWorld);
 
+	Update_Track_Motion(ChassisWorld);
+
 	for (int iSide = 0; iSide < 2; ++iSide)
 	{
 		float fSag[TRACK_WHEEL_COUNT] = {};
@@ -1105,10 +1295,11 @@ void CTank::Update_Wheels_And_Track(_fmatrix ChassisWorld, const _matrix* pPhysX
 			/* 송신용으로 같이 담아둔다(int8 한 칸 = 0.0031). */
 			m_WheelSagWire[iSide * TRACK_WHEEL_COUNT + i] = QuantizeWheelSag(fSag[i]);
 
-			/* 바퀴 = 모델 제자리에서 위아래로만 이동 */
+			/* 바퀴 = 모델 제자리에서 위아래로만 이동 + 차축으로 구름 */
 			_matrix WheelMatrix = RestMatrix;
 			WheelMatrix.r[3] = XMVectorSetY(WheelMatrix.r[3],
 				XMVectorGetY(WheelMatrix.r[3]) + fSag[i]);
+			WheelMatrix = Spin_Wheel(WheelMatrix, m_fWheelSpin[iSide]);
 
 			m_VIBuffer->Set_Transform_Matrix(WHEEL_MESH[iSide][i] + 3, WheelMatrix * ChassisWorld);
 		}
@@ -1118,6 +1309,8 @@ void CTank::Update_Wheels_And_Track(_fmatrix ChassisWorld, const _matrix* pPhysX
 			_float4(fSag[4], fSag[5], fSag[6], 1.f),		/* w = 1 : 셰이더에서 켜기 */
 			m_TrackParam[iSide]);
 	}
+
+	Apply_End_Wheels_And_Links();		/* 부르는 쪽(Set_Tank_Element_from_Engine)이 이 뒤에 Invalidate_Bones 한다 */
 }
 
 /*===========================================================================
@@ -1297,6 +1490,13 @@ void CTank::Set_Tank_Element_from_ServerData()
 	m_VIBuffer->Set_Transform_Matrix(1, matPotap); // Potap
 	//m_VIBuffer->Set_Transform_Matrix(2, matPosin); // Posin
 
+	/* 남의 탱크 · 싱글 AI 도 차체가 움직인 만큼 바퀴가 구르고 궤도가 돈다 (내 탱크와 같은 계산) */
+	if (m_isTrackSagReady)
+	{
+		Update_Track_Motion(m_TransformCom->Get_WorldMatrix());
+		Apply_End_Wheels_And_Links();		/* 유동륜·구동륜은 부모가 차체라 Invalidate_Bones 전에 */
+	}
+
 	//여기서 받은 데이터로 매트릭스 바꿔줌
 	m_VIBuffer->Invalidate_Bones();
 
@@ -1324,6 +1524,7 @@ void CTank::Set_Tank_Element_from_ServerData()
 			_matrix WheelMatrix = m_VIBuffer->Get_TransformMatrix(iMesh);
 			WheelMatrix.r[3] = XMVectorSetY(WheelMatrix.r[3],
 				XMVectorGetY(WheelMatrix.r[3]) + fSag[i]);
+			WheelMatrix = Spin_Wheel(WheelMatrix, m_fWheelSpin[iSide]);
 
 			m_VIBuffer->Set_Combined_Matrix(iMesh, WheelMatrix * ChassisWorld);
 		}
@@ -1392,7 +1593,8 @@ void CTank::SendPosData() {
 	Network_Manager::GetInstance()->Send(sendBuffer);
 }
 
-void CTank::SendShootDataToServer()
+// 포구 위치 + 포신 방향. 멀티(서버로 보냄)와 싱글(바로 생성)이 같은 값을 쓰도록 분리
+void CTank::Calc_ShotOriginAndDir(_vector& vPos, _vector& vDir)
 {
 	_vector forward = m_TransformCom->Get_State(CTransform::STATE_LOOK);
 	float yaw = atan2(XMVectorGetX(forward), XMVectorGetZ(forward));
@@ -1414,10 +1616,84 @@ void CTank::SendShootDataToServer()
 
 	// 5. 최종 방향 벡터를 계산합니다.
 	// 방향 벡터에는 이동(Translation) 정보가 포함되면 안 되므로 XMVector3TransformNormal을 사용하는 것이 더 안전합니다.
-	_vector vDir = XMVector3TransformNormal(vBaseLook, matTotalRotation);
+	vDir = XMVector3TransformNormal(vBaseLook, matTotalRotation);
 
-	_vector vPos = m_TransformCom->Get_State(CTransform::STATE_POSITION) + m_TransformCom->Get_State(CTransform::STATE_UP) * 1.95f
+	vPos = m_TransformCom->Get_State(CTransform::STATE_POSITION) + m_TransformCom->Get_State(CTransform::STATE_UP) * 1.95f
 		+ XMVector3TransformNormal(vBaseLook, matYaw) * 1.15f + vDir * 3.8f;
+}
+
+// 싱글플레이 발사: 서버가 S_BULLET_ADD 로 해 주던 일을 바로 한다 (포탄 궤적, 연기, 소리, 머즐 플래시 점광원)
+// 땅에 닿으면 CBulletPath::LateTick 이 폭발과 폭발 점광원을 만든다
+void CTank::Shoot_Offline()
+{
+	_vector vPos, vDir;
+	Calc_ShotOriginAndDir(vPos, vDir);
+	const int iMyTank = Network_Manager::GetInstance()->GetMyTankIndex();
+	CBulletPath::Spawn_Shot(static_cast<uint8>(iMyTank), vPos, vDir);	// 궤적·연기·소리 (S_BULLET_ADD 연출)
+	COfflineMatch::Get_Instance()->Add_Bullet(iMyTank, vPos, vDir);	// 판정 (서버의 C_SHOT 처리)
+
+	if (auto* pReloading = dynamic_cast<CUIReloading*>(m_GameInstance->GetGameObject("UI", UI_RELOADING)))
+		pReloading->Set_Reloading();
+	if (auto* pCamera = dynamic_cast<CCamera_Free*>(m_GameInstance->GetGameObject("Camera", 0)))
+		pCamera->StartShake(0.7f, 0.7f, 40.f);
+}
+
+/*----------------------------------------------------------------------------
+	측정용 테스트 점광원 (P 키)
+	누를 때마다 0 → 16 → 64 → 256 → 1024 개. 탱크 주변 300 x 300 범위의 지면 위에 고정으로 뿌린다
+	난수 씨앗이 고정이라 같은 자리에서 누르면 매번 같은 배치 → Forward / Deferred(풀스크린) / Deferred(영역) 를
+	L 키로 바꿔 가며 같은 조건으로 PIX 측정을 할 수 있다
+----------------------------------------------------------------------------*/
+void CTank::Update_TestPointLights()
+{
+	if (!m_GameInstance->Key_Down('P'))
+		return;
+
+	static const int kCounts[] = { 0, 16, 64, 256, 1024 };
+	m_TestLightStep = (m_TestLightStep + 1) % _countof(kCounts);
+	const int count = kCounts[m_TestLightStep];
+
+	const int TEST_LIGHT_GROUP = 1;
+	m_GameInstance->Remove_PointLightGroup(TEST_LIGHT_GROUP);
+
+	CTerrain* pTerrain = dynamic_cast<CTerrain*>(m_GameInstance->GetGameObject("Terrain", 0));
+	_float3 center;
+	XMStoreFloat3(&center, m_TransformCom->Get_State(CTransform::STATE_POSITION));
+
+	static const XMFLOAT3 kPalette[6] = {
+		{ 3.0f, 1.2f, 0.4f }, { 0.4f, 1.0f, 3.0f }, { 0.5f, 3.0f, 0.8f },
+		{ 3.0f, 0.5f, 2.0f }, { 3.0f, 2.6f, 1.0f }, { 1.0f, 2.5f, 3.0f } };
+
+	unsigned int seed = 20261124u;
+	auto rand01 = [&seed]() {
+		seed = seed * 1664525u + 1013904223u;	// LCG (Numerical Recipes)
+		return static_cast<float>(seed >> 8) / 16777216.f;
+	};
+
+	for (int i = 0; i < count; ++i)
+	{
+		const float x = center.x + (rand01() * 2.f - 1.f) * 150.f;
+		const float z = center.z + (rand01() * 2.f - 1.f) * 150.f;
+		const float ground = pTerrain ? pTerrain->Get_Terrain_Heights(x, z) : center.y;
+
+		CLightMgr::POINTLIGHT_DESC desc;
+		desc.Position = XMFLOAT3(x, ground + 4.f, z);
+		desc.Color = kPalette[i % 6];
+		desc.Radius = 15.f + rand01() * 15.f;
+		desc.Duration = 0.f;					// 꺼지지 않음 (다시 P 를 누르면 지움)
+		desc.Group = TEST_LIGHT_GROUP;
+		m_GameInstance->Add_PointLight(desc);
+	}
+
+	wchar_t msg[64];
+	swprintf_s(msg, L"[Light] test point lights = %d\n", count);
+	OutputDebugStringW(msg);
+}
+
+void CTank::SendShootDataToServer()
+{
+	_vector vPos, vDir;
+	Calc_ShotOriginAndDir(vPos, vDir);
 
 	// 최종 결과를 _float3로 저장 (기존과 동일)
 	_float3 fPos, fDir;
@@ -1610,6 +1886,8 @@ void CTank::setRespawn() {
 			auto sendBuffer = ClientPacketHandler::Make_C_TANK_RESPAWN(TempMat, m_fPotapRotation, m_fPosinRotation);
 			Network_Manager::GetInstance()->Send(sendBuffer);
 		}
+		else
+			COfflineMatch::Get_Instance()->On_PlayerRespawn();	// 싱글플레이: 서버의 SetTankRespawn (HP 100, 다시 판정 대상)
 
 		dynamic_cast<CDrone*>(CGameInstance::Get_Instance()->GetGameObject("Drone", Network_Manager::GetInstance()->GetMyTankIndex()))->Set_My_DronePos_OnTank(TempMat);
 		Choiced_Pos = 0;

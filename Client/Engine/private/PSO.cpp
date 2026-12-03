@@ -115,7 +115,7 @@ CPSO* CPSO::SetForSkyBox() {
     m_PsoDesc.DepthStencilState = depthStencilDesc;
 
     m_PsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-
+    
     return this;
 }
 
@@ -132,8 +132,12 @@ CPSO* CPSO::setForBlending()
 CPSO* CPSO::setForShadow()
 {
     m_PsoDesc.RasterizerState.DepthBias = 10000;
+    //m_PsoDesc.RasterizerState.DepthBias = 0;
     m_PsoDesc.RasterizerState.DepthBiasClamp = 10.0f;
     m_PsoDesc.RasterizerState.SlopeScaledDepthBias = 1.0f;
+    /*m_PsoDesc.RasterizerState.DepthBias = 0.f;
+    m_PsoDesc.RasterizerState.DepthBiasClamp = 0.0f;
+    m_PsoDesc.RasterizerState.SlopeScaledDepthBias = 0.0f;*/
     m_PsoDesc.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
     m_PsoDesc.NumRenderTargets = 0;
 
@@ -169,6 +173,67 @@ CPSO* CPSO::set_Blend_Enable()
 CPSO* CPSO::set_Disable_Depth_Test()
 {
     m_PsoDesc.DepthStencilState.DepthEnable = false;
+    return this;
+}
+
+// PSO 의 RTV 포맷은 실제로 바인딩한 렌더타겟 포맷과 같아야 한다 (다르면 Debug Layer 에러)
+// HDR RT 에 그리는 PSO 는 HDR_FORMAT, 백버퍼에 그리는 PSO(UI, 복사)는 기본값 R8G8B8A8_UNORM
+CPSO* CPSO::SetRTVFormat(DXGI_FORMAT format)
+{
+    m_PsoDesc.NumRenderTargets = 1;
+    m_PsoDesc.RTVFormats[0] = format;
+    return this;
+}
+
+// 정점 버퍼 없이 VS 가 SV_VertexID 로 정점을 만드는 경우 (풀스크린 삼각형)
+CPSO* CPSO::SetNoInputLayout()
+{
+    m_PsoDesc.InputLayout = { nullptr, 0 };
+    return this;
+}
+
+CPSO* CPSO::set_Cull_None()
+{
+    m_PsoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    return this;
+}
+
+// 깊이 버퍼를 바인딩하지 않는 패스용 (Bloom bright pass / blur: 절반 해상도라 메인 DSV 와 크기도 안 맞는다)
+// DSVFormat 을 UNKNOWN 으로 해야 DSV 없이 그려도 PSO 와 바인딩 상태가 일치한다
+CPSO* CPSO::SetNoDepthStencil()
+{
+    m_PsoDesc.DSVFormat = DXGI_FORMAT_UNKNOWN;
+    m_PsoDesc.DepthStencilState.DepthEnable = FALSE;
+    m_PsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+    return this;
+}
+
+// 여러 렌더타겟에 동시에 쓰는 PSO (MRT). Deferred G-Buffer 패스가 4장에 한 번에 쓴다
+// PS 의 SV_Target0~N 순서 = 여기 formats 순서 = OMSetRenderTargets 에 넘기는 RTV 순서
+CPSO* CPSO::SetRTVFormats(UINT count, const DXGI_FORMAT* formats)
+{
+    assert(count <= D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT);
+    m_PsoDesc.NumRenderTargets = count;
+    for (UINT i = 0; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+        m_PsoDesc.RTVFormats[i] = (i < count) ? formats[i] : DXGI_FORMAT_UNKNOWN;
+    return this;
+}
+
+// 가산 블렌딩: 결과 = 이미 있는 색 + 새 색. 점광원마다 따로 그려서 HDR RT 에 빛을 쌓을 때 쓴다
+CPSO* CPSO::set_Blend_Additive()
+{
+    D3D12_RENDER_TARGET_BLEND_DESC blenddesc{};
+    blenddesc.BlendEnable = TRUE;
+    blenddesc.LogicOpEnable = FALSE;
+    blenddesc.SrcBlend = D3D12_BLEND_ONE;
+    blenddesc.DestBlend = D3D12_BLEND_ONE;
+    blenddesc.BlendOp = D3D12_BLEND_OP_ADD;
+    blenddesc.SrcBlendAlpha = D3D12_BLEND_ZERO;
+    blenddesc.DestBlendAlpha = D3D12_BLEND_ONE;
+    blenddesc.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    blenddesc.LogicOp = D3D12_LOGIC_OP_NOOP;
+    blenddesc.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    m_PsoDesc.BlendState.RenderTarget[0] = blenddesc;
     return this;
 }
 

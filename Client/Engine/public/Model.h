@@ -31,6 +31,7 @@ public:
 public:
 	void Set_MatIndex(_uint MeshIndex, _uint MatIndex);
 	void Set_TrackSag(_uint MeshIndex, const _float4& SagA, const _float4& SagB, const _float4& Param);
+	void Set_TrackLink(_uint MeshIndex, const _float4& Link);
 	void Set_Team(int redorblue);
 
 public:
