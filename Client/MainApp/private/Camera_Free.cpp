@@ -132,10 +132,6 @@ void CCamera_Free::LateTick(float fTimeDelta)
 {
 	m_RendererCom->AddtoRenderObjects(m_RG, this);
 
-
-	XMMATRIX world = XMMatrixScaling(5000.f, 5000.f, 5000.f);
-	_matrix textransform = m_TexCoordTransformCom->Get_WorldMatrix();
-
 	_float3 Pos;
 
 	XMStoreFloat3(&Pos, m_TransformCom->Get_State(CTransform::STATE_POSITION));
@@ -143,9 +139,13 @@ void CCamera_Free::LateTick(float fTimeDelta)
 	float terrainY = m_Terrain->Get_Terrain_Heights(Pos.x, Pos.z);
 
 	if (Pos.y <= terrainY)
-		Pos.y = terrainY + 1.f;
+		Pos.y = terrainY + 2.f;
 
 	m_TransformCom->Set_State(CTransform::STATE_POSITION, XMVectorSet(Pos.x, Pos.y, Pos.z, 1.f));
+
+
+	XMMATRIX world = XMMatrixScaling(5000.f, 5000.f, 5000.f);
+	_matrix textransform = m_TexCoordTransformCom->Get_WorldMatrix();
 
 	m_CBBindingCom->Set_CBIndex();
 	m_CBBindingCom->Set_WorldMatrix(world);
@@ -255,7 +255,8 @@ static const float CHARACTER_CAM_DISTANCE = 5.f;
 static const float CHARACTER_CAM_HEIGHT   = 1.6f;	// 발 기준 카메라 높이
 static const float CHARACTER_CAM_TARGET_Y = 2.3f;	// 발 기준 바라보는 높이. 머리(1.8)보다 위를 봐서 화면 가운데 조준선 UI 가 캐릭터를 가리지 않게
 
-/*  F8 : 렌더링 스크린샷용 고정 카메라. 0 끔 → 1 탱크 3/4 근접 → 2 탱크 뒤 높은 곳에서 앞쪽 점광원 영역 내려다보기 → 0
+/*  F8 : 렌더링 스크린샷용 고정 카메라. 0 끔 → 1 탱크 3/4 근접 → 2 탱크 뒤 높은 곳에서 앞쪽 점광원 영역 내려다보기
+	→ 3 탱크 오른쪽 옆에서 낮게 궤도 보기(README 궤도 GIF) → 0
 	탱크 월드 행렬에도 스케일이 있으므로 LOOK/RIGHT 는 수평으로 눌러 정규화한다. */
 static int   s_iShowcaseCam = 0;
 
@@ -286,7 +287,7 @@ void CCamera_Free::Tick_For_TPS(float fTimeDelta)
 	}
 	if (m_GameInstance->Key_Down(VK_F8))
 	{
-		s_iShowcaseCam = (s_iShowcaseCam + 1) % 3;
+		s_iShowcaseCam = (s_iShowcaseCam + 1) % 4;
 		s_bOrbitCharacter = false;
 	}
 
@@ -316,8 +317,10 @@ void CCamera_Free::Tick_For_TPS(float fTimeDelta)
 
 		if (s_iShowcaseCam == 1)		// 탱크 앞쪽 비스듬히, 가까이
 			Place_Camera(m_TransformCom, m_Terrain, vTank + vLook * 12.f + vRight * 9.f + vUp * 4.f, vTank + vUp * 1.5f, 2.f);
-		else							// 탱크 뒤 높은 곳에서 앞쪽(테스트 점광원 ±150 영역)을 내려다봄
+		else if (s_iShowcaseCam == 2)	// 탱크 뒤 높은 곳에서 앞쪽(테스트 점광원 ±150 영역)을 내려다봄
 			Place_Camera(m_TransformCom, m_Terrain, vTank - vLook * 35.f + vUp * 28.f, vTank + vLook * 25.f, 5.f);
+		else							// 탱크 오른쪽 옆, 궤도 높이에서 차체를 따라감 → 궤도 링크·바퀴 움직임이 화면에 고정돼 보임
+			Place_Camera(m_TransformCom, m_Terrain, vTank + vRight * 9.f + vUp * 1.5f, vTank + vUp * 0.8f, 1.f);
 		return;
 	}
 
