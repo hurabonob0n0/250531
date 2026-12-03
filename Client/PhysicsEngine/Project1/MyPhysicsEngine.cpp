@@ -22,7 +22,14 @@ PxVehiclePadSmoothingData gPadSmoothingData =
 	}
 };
 
-PxVehicleDriveTankRawInputData gVehicleInputData(PxVehicleDriveTankControlModel::eSTANDARD);
+// eSPECIAL: 궤도마다 추력이 -1~1 (음수 = 그 쪽 궤도 후진). 한쪽 전진 + 한쪽 후진 = 제자리 선회.
+// (eSTANDARD 는 추력 0~1 이라 후진을 기어(REVERSE)로만 낼 수 있어 양쪽이 같이 뒤로 간다)
+PxVehicleDriveTankRawInputData gVehicleInputData(PxVehicleDriveTankControlModel::eSPECIAL);
+
+// 미끄러짐 조절값 (12/3). 궤도는 바퀴보다 땅을 넓게 물어서 옆으로 잘 안 밀린다
+static const PxF32 TANK_TRACK_FRICTION   = 1.6f;	// 타이어-지면 마찰 배수 (스니펫 기본 1.0)
+static const PxF32 TANK_LAT_STIFF_SCALE  = 3.0f;	// 옆 방향 강성 배수: 같은 옆 힘에서 미끄러지는 각도가 1/3
+static const PxF32 TANK_IDLE_BRAKE       = 0.6f;	// 아무 궤도도 안 움직일 때 거는 브레이크 (0~1). 손 떼면 서고, 경사에서 안 흘러내리게
 
 MyPhysicsEngine::CMyPhysicsEngine::CMyPhysicsEngine()
 {
@@ -56,6 +63,8 @@ void MyPhysicsEngine::CMyPhysicsEngine::Initialize_PhysX()
 	gBatchQuery = VehicleSceneQueryData::setUpBatchedSceneQuery(0, *gVehicleSceneQueryData, gScene);
 
 	gFrictionPairs = createFrictionPairs(gMaterial);
+	for (PxU32 tire = 0; tire < MAX_NUM_TIRE_TYPES; ++tire)
+		gFrictionPairs->setTypePairFriction(SURFACE_TYPE_TARMAC, tire, TANK_TRACK_FRICTION);
 }
 
 void MyPhysicsEngine::CMyPhysicsEngine::Add_Terrain_From_File(const char* fileName, float scale, float heightScale)
@@ -120,7 +129,15 @@ void MyPhysicsEngine::CMyPhysicsEngine::Add_Tank(float x, float y, float z)
 	gTank->setToRestState();
 	gTank->mDriveDynData.forceGearChange(PxVehicleGearsData::eFIRST);
 	gTank->mDriveDynData.setUseAutoGears(true);
-	gTank->setDriveModel(PxVehicleDriveTankControlModel::eSTANDARD);
+	gTank->setDriveModel(PxVehicleDriveTankControlModel::eSPECIAL);	// gVehicleInputData 와 같아야 한다 (PX_ASSERT)
+
+	// 옆 방향 타이어 강성 올리기 (스니펫 생성 코드는 그대로 두고 여기서 덮어씀)
+	for (PxU32 i = 0; i < gTank->mWheelsSimData.getNbWheels(); ++i)
+	{
+		PxVehicleTireData tire = gTank->mWheelsSimData.getTireData(i);
+		tire.mLatStiffY *= TANK_LAT_STIFF_SCALE;
+		gTank->mWheelsSimData.setTireData(i, tire);
+	}
 
 	m_VehicleQueryResult.wheelQueryResults = m_WheelQueryResults;
 }
@@ -134,18 +151,22 @@ void MyPhysicsEngine::CMyPhysicsEngine::Set_Pos(float x, float y, float z)
 
 void MyPhysicsEngine::CMyPhysicsEngine::Set_Tank_ControlState(TankControlState TCS)
 {
-	gVehicleInputData.setAnalogAccel(
-		(TCS.leftThrust || TCS.rightThrust || TCS.leftReverse || TCS.rightReverse) ? 1.0f : 0.0f);
+	// 궤도별 추력 = 전진 - 후진 (W+X 처럼 둘 다 누르면 0)
+	const float leftThrust  = (TCS.leftThrust  ? 1.0f : 0.0f) - (TCS.leftReverse  ? 1.0f : 0.0f);
+	const float rightThrust = (TCS.rightThrust ? 1.0f : 0.0f) - (TCS.rightReverse ? 1.0f : 0.0f);
 
-	if (TCS.leftThrust || TCS.rightThrust)
-		gTank->mDriveDynData.forceGearChange(PxVehicleGearsData::eFIRST);
-	else
-		gTank->mDriveDynData.forceGearChange(PxVehicleGearsData::eREVERSE);
+	gVehicleInputData.setAnalogAccel((leftThrust != 0.0f || rightThrust != 0.0f) ? 1.0f : 0.0f);
 
-	gVehicleInputData.setAnalogLeftThrust(TCS.leftThrust ? 1.0f : 0.0f);
-	gVehicleInputData.setAnalogRightThrust(TCS.rightThrust ? 1.0f : 0.0f);
-	gVehicleInputData.setAnalogLeftBrake(TCS.leftBrake ? 1.0f : 0.0f);
-	gVehicleInputData.setAnalogRightBrake(TCS.rightBrake ? 1.0f : 0.0f);
+	// 방향은 추력 부호(바퀴 기어링 ±1)가 정하므로 기어는 항상 1단. 예전처럼 REVERSE 기어를 쓰면
+	// 한쪽 후진 추력(-1)과 곱해져 다시 전진이 된다
+	gTank->mDriveDynData.forceGearChange(PxVehicleGearsData::eFIRST);
+
+	gVehicleInputData.setAnalogLeftThrust(leftThrust);
+	gVehicleInputData.setAnalogRightThrust(rightThrust);
+	// 키를 다 떼면 양쪽에 약한 브레이크: 바퀴가 공회전하듯 굴러가지 않게 (실제 궤도 차량은 동력이 끊기면 금방 선다)
+	const float idleBrake = (leftThrust == 0.0f && rightThrust == 0.0f) ? TANK_IDLE_BRAKE : 0.0f;
+	gVehicleInputData.setAnalogLeftBrake(TCS.leftBrake ? 1.0f : idleBrake);
+	gVehicleInputData.setAnalogRightBrake(TCS.rightBrake ? 1.0f : idleBrake);
 }
 
 void MyPhysicsEngine::CMyPhysicsEngine::Update_PhysX(float deltaTime)
