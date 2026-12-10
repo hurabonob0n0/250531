@@ -159,3 +159,7 @@
 #define MAX_OBJECT_DATA         16384
 #define MAX_INDIRECT_DRAWS      16384
 #define MAX_TRACK_DEFORMS       256     // 탱크 궤도 변형 데이터 칸 (탱크 1대 = 2칸)
+/* GPU 주도 렌더링 3단계: 컬링 입력(패스마다 인스턴스 하나씩)과 보이는 칸 번호 버퍼. 패스 2개라서 오브젝트 수의 2배.
+   visible 버퍼는 패스 p 의 구간이 p * MAX_OBJECT_DATA 부터라 인자의 ObjectBase 도 그 위치를 가리킨다 */
+#define MAX_CULL_INSTANCES      (MAX_OBJECT_DATA * 2)
+#define MAX_VISIBLE_OBJECTS     (MAX_OBJECT_DATA * 2)

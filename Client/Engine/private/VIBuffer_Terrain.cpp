@@ -542,26 +542,8 @@ void CVIBuffer_Terrain::Submit_Draws(CRenderer* pRenderer, const ObjectData& dat
     for (size_t i = 0; i < m_Chunks.size(); ++i)
         m_ChunkLODs[i] = Pick_LOD(m_Chunks[i], vEye);
 
-    /* 청크마다 어느 패스에서 보이는지. 카메라가 아직 없으면 컬링 없이 둘 다 */
-    vector<_uint> PassMasks(m_Chunks.size(), 0);
-    const bool isCameraValid = pGameInstance->Is_CameraValid();
-
-    if (isCameraValid)
-        Extract_FrustumPlanes(pGameInstance->Get_CameraViewProj());
-    else
-        m_isCullingValid = false;
-    for (size_t i = 0; i < m_Chunks.size(); ++i)
-        if (Is_Chunk_Visible(m_Chunks[i]))
-            PassMasks[i] |= CRenderer::PASS_MAIN;
-
-    if (isCameraValid)
-        Extract_FrustumPlanes(pGameInstance->Get_ShadowViewProj());
-    else
-        m_isCullingValid = false;
-    for (size_t i = 0; i < m_Chunks.size(); ++i)
-        if (Is_Chunk_Visible(m_Chunks[i]))
-            PassMasks[i] |= CRenderer::PASS_SHADOW;
-
+    /* GPU 주도 렌더링 3단계: 절두체 컬링은 GPU(Cull.hlsl)가 패스마다 한다 → CPU 는 청크 전부를 두 패스 모두로 제출하고
+       청크 AABB 를 감싸는 구만 넘긴다. LOD 고르기(이웃 LOD 에 따라 치마도)는 아직 CPU */
     m_DrawnChunks = 0;
     m_DrawnTriangles = 0;
 
@@ -575,23 +557,21 @@ void CVIBuffer_Terrain::Submit_Draws(CRenderer* pRenderer, const ObjectData& dat
         for (int cx = 0; cx < iChunksPerSide; ++cx)
         {
             const int iChunk = cz * iChunksPerSide + cx;
-            if (PassMasks[iChunk] == 0)
-                continue;
-
             const TERRAINCHUNK& Chunk = m_Chunks[iChunk];
             const _uint iLOD = m_ChunkLODs[iChunk];
 
-            desc.PassMask = PassMasks[iChunk];
+            /* 청크 AABB 를 감싸는 구 (지형 정점 공간). 격자와 치마가 같은 구를 쓴다 */
+            const _float4 vChunkSphere(Chunk.vCenter.x, Chunk.vCenter.y, Chunk.vCenter.z,
+                sqrtf(Chunk.vExtents.x * Chunk.vExtents.x + Chunk.vExtents.y * Chunk.vExtents.y + Chunk.vExtents.z * Chunk.vExtents.z));
+            desc.pLocalSphere = &vChunkSphere;
+            desc.PassMask = CRenderer::PASS_ALL;
             desc.BaseVertex = INT(Chunk.BaseVertex);
             desc.StartIndex = m_LODGridStart[iLOD];
             desc.IndexCount = m_LODGridCount[iLOD];
             pRenderer->Submit_Draw(this, data, desc);
 
-            if (PassMasks[iChunk] & CRenderer::PASS_MAIN)
-            {
-                ++m_DrawnChunks;
-                m_DrawnTriangles += m_LODGridCount[iLOD] / 3;
-            }
+            ++m_DrawnChunks;        /* 이제 '제출한' 청크 수 (실제로 그린 수는 GPU 컬링 뒤라 CPU 가 모른다) */
+            m_DrawnTriangles += m_LODGridCount[iLOD] / 3;
 
             /* 치마: Render() 와 같이 이웃과 LOD 가 다른 변에만 */
             const int iNeighbours[4][2] = { { cx, cz - 1 }, { cx, cz + 1 }, { cx - 1, cz }, { cx + 1, cz } };
@@ -614,8 +594,7 @@ void CVIBuffer_Terrain::Submit_Draws(CRenderer* pRenderer, const ObjectData& dat
                 desc.IndexCount = m_LODSkirtCount[iLOD][iEdge];
                 pRenderer->Submit_Draw(this, data, desc);
 
-                if (PassMasks[iChunk] & CRenderer::PASS_MAIN)
-                    m_DrawnTriangles += m_LODSkirtCount[iLOD][iEdge] / 3;
+                m_DrawnTriangles += m_LODSkirtCount[iLOD][iEdge] / 3;
             }
         }
     }

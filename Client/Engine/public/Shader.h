@@ -6,7 +6,7 @@ BEGIN(Engine)
 class CShader : public CBase
 {
 public:
-	enum SHADER_TYPE{ST_VS,ST_PS,ST_END};
+	enum SHADER_TYPE{ST_VS,ST_PS,ST_CS,ST_END};	// ST_CS: compute shader, entry "CS" (GPU-driven step 3 culling)
 
 public:
 	CShader(SHADER_TYPE ST, const wstring& filepath, const D3D_SHADER_MACRO* defines);

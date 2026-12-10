@@ -40,6 +40,8 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_RootSignatureMgr->Register("DefaultRS", CRootSignature::Create()->CreateDefaultGraphicsRootSignature());
 	m_RootSignatureMgr->Register("PostProcessRS", CRootSignature::Create()->CreatePostProcessRootSignature());
 	m_RootSignatureMgr->Register("DeferredLightingRS", CRootSignature::Create()->CreateDeferredLightingRootSignature());
+	m_RootSignatureMgr->Register("CullRS", CRootSignature::Create()->CreateCullRootSignature());	// GPU 주도 렌더링 3단계 (compute)
+	m_RootSignatureMgr->Register("CullDebugRS", CRootSignature::Create()->CreateCullDebugRootSignature());	// 3단계 경계 구 디버그 보기
 
 	//ShaderMgr
 	m_ShaderMgr = CShader_Mgr::Get_Instance();
@@ -108,6 +110,10 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_ShaderMgr->AddShader("InstancedSkinnedVS", CShader::ST_VS, L"../bin/Shaders1/Default.hlsl", skinnedObjectBufferDefines);
 		m_ShaderMgr->AddShader("ShadowInstancedSkinnedVS", CShader::ST_VS, L"../bin/Shaders1/Shadows.hlsl", skinnedObjectBufferDefines);
 	}
+	// GPU 주도 렌더링 3단계: 인스턴스 절두체 컬링 (Compute)
+	m_ShaderMgr->AddShader("CullCS", CShader::ST_CS, L"../bin/Shaders1/Cull.hlsl", nullptr);
+	m_ShaderMgr->AddShader("CullDebugVS", CShader::ST_VS, L"../bin/Shaders1/CullDebug.hlsl", nullptr);
+	m_ShaderMgr->AddShader("CullDebugPS", CShader::ST_PS, L"../bin/Shaders1/CullDebug.hlsl", nullptr);
 
 	//PSOMgr
 	// 렌더타겟 포맷 기준으로 PSO 를 두 묶음으로 나눈다 (PSO 의 RTVFormats 는 실제 바인딩한 RT 포맷과 같아야 한다)
@@ -388,6 +394,22 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 			SetPS(m_ShaderMgr->GetShaderObj("GBufferPS"))->
 			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
 			SetRTVFormats(GBUFFER_COUNT, gbufferFormats)->
+			Create_PSO());
+
+		// GPU 주도 렌더링 3단계: 컬링 Compute PSO
+		m_PSOMgr->AddPSO("CullPSO", CPSO::Create()->Create_ComputePSO(
+			m_RootSignatureMgr->Get("CullRS"), m_ShaderMgr->GetShaderObj("CullCS")));
+
+		// 경계 구 디버그 보기: 선, 정점 버퍼 없음, HDR RT 에 깊이 테스트만 (쓰기 안 함)
+		m_PSOMgr->AddPSO("CullDebugPSO", CPSO::Create()->
+			SetNoInputLayout()->
+			SetLineTopology()->
+			SetVS(m_ShaderMgr->GetShaderObj("CullDebugVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("CullDebugPS"))->
+			SetRS(m_RootSignatureMgr->Get("CullDebugRS"))->
+			SetRTVFormat(HDR_FORMAT)->
+			set_Cull_None()->
+			set_Disable_Depth_Write()->
 			Create_PSO());
 
 		m_PSOMgr->AddPSO("ShadowInstancedSkinnedPSO", CPSO::Create()->

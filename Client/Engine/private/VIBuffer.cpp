@@ -17,6 +17,7 @@ CVIBuffer::CVIBuffer(CVIBuffer& rhs) : CComponent(rhs)
 	m_IndexBufferByteSize = rhs.m_IndexBufferByteSize;
 
 	m_PrimitiveType = rhs.m_PrimitiveType;
+	m_LocalSphere = rhs.m_LocalSphere;
 
 	m_VertexBufferGPU = rhs.m_VertexBufferGPU;
 	m_IndexBufferGPU = rhs.m_IndexBufferGPU;
@@ -32,8 +33,37 @@ CVIBuffer::CVIBuffer(CVIBuffer& rhs) : CComponent(rhs)
 	// m_CommandList / m_Device are already AddRef'd by CComponent(rhs)
 }
 
+void CVIBuffer::Compute_LocalSphere(const void* pVertices, UINT64 byteSize)
+{
+	if (pVertices == nullptr || m_VertexByteStride < sizeof(_float3))
+		return;
+
+	const UINT64 count = byteSize / m_VertexByteStride;
+	if (count == 0)
+		return;
+
+	/* AABB of the positions -> sphere around it. All vertex formats here start with a float3 position */
+	const BYTE* p = static_cast<const BYTE*>(pVertices);
+	_float3 vMin(FLT_MAX, FLT_MAX, FLT_MAX), vMax(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+	for (UINT64 i = 0; i < count; ++i, p += m_VertexByteStride)
+	{
+		const _float3& pos = *reinterpret_cast<const _float3*>(p);
+		vMin.x = min(vMin.x, pos.x); vMin.y = min(vMin.y, pos.y); vMin.z = min(vMin.z, pos.z);
+		vMax.x = max(vMax.x, pos.x); vMax.y = max(vMax.y, pos.y); vMax.z = max(vMax.z, pos.z);
+	}
+
+	const _float3 vHalf((vMax.x - vMin.x) * 0.5f, (vMax.y - vMin.y) * 0.5f, (vMax.z - vMin.z) * 0.5f);
+	/* 5% margin: tank track links / sag move vertices a little in the vertex shader */
+	m_LocalSphere = _float4((vMin.x + vMax.x) * 0.5f, (vMin.y + vMax.y) * 0.5f, (vMin.z + vMax.z) * 0.5f,
+		sqrtf(vHalf.x * vHalf.x + vHalf.y * vHalf.y + vHalf.z * vHalf.z) * 1.05f);
+}
+
 void CVIBuffer::Create_Buffer(ID3D12Resource** GPU, ID3D12Resource** Uploader, const void* initData, UINT64 byteSize)
 {
+	/* GPU-driven step 3: every vertex buffer gets a mesh-space bounding sphere for GPU culling */
+	if (GPU == &m_VertexBufferGPU)
+		Compute_LocalSphere(initData, byteSize);
+
 	// 디폴트 버퍼 (GPU 전용) 생성
 	if (FAILED(m_Device->CreateCommittedResource(
 		&CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT),

@@ -133,6 +133,10 @@ CRootSignature* CRootSignature::CreateDefaultGraphicsRootSignature()
 	// ObjectData.ExtraIndex 가 칸 번호. FrameResource 의 m_TrackDeformBuffer 전체를 건다 (CRenderer::Bind_ObjectBuffer)
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 6, 1, D3D12_SHADER_VISIBILITY_VERTEX);
 
+	// slot 15: 보이는 오브젝트 칸 번호 StructuredBuffer<uint> gVisibleObjects (t7, space1). 루트 SRV, 정점 셰이더만 (GPU 주도 렌더링 3단계)
+	// 컬링 CS 가 채운다. VS 는 gObjectData[gVisibleObjects[gObjectBase + SV_InstanceID]] 로 읽는다
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 7, 1, D3D12_SHADER_VISIBILITY_VERTEX);
+
 	auto staticSamplers = GetStaticSamplers();
 
 	D3D12_ROOT_SIGNATURE_FLAGS rootSignatureFlags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
@@ -248,6 +252,68 @@ CRootSignature* CRootSignature::CreateDeferredLightingRootSignature()
 		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
 	else
 		MSG_BOX("Failed to Serialize : DeferredLighting RootSignature");
+
+	Safe_Release(signatureBlob);
+	Safe_Release(errBlob);
+
+	return this;
+}
+
+// GPU 주도 렌더링 3단계: 절두체 컬링 CS. 전부 루트 인자라 디스크립터 힙이 필요 없다
+CRootSignature* CRootSignature::CreateCullRootSignature()
+{
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 0, D3D12_SHADER_VISIBILITY_ALL, 28);	// slot 0: b0 평면 6개 + first, count, enabled, pad
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 0, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 1: t0 컬링 인스턴스
+	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 0, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 2: u0 간접 인자 (raw, InstanceCount 에 InterlockedAdd)
+	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 1, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 3: u1 보이는 오브젝트 칸 번호
+	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 2, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 4: u2 인스턴스별 컬링 결과 (디버그 보기용)
+
+	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
+	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());
+	rootSignatureDesc.pParameters		= mParams.data();
+	rootSignatureDesc.NumStaticSamplers = 0;
+	rootSignatureDesc.pStaticSamplers	= nullptr;
+	rootSignatureDesc.Flags				= D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+	ID3DBlob* signatureBlob = nullptr;
+	ID3DBlob* errBlob = nullptr;
+	HRESULT hr = D3D12SerializeRootSignature(&rootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signatureBlob, &errBlob);
+	if (errBlob)
+		OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
+	if (SUCCEEDED(hr))
+		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
+	else
+		MSG_BOX("Failed to Serialize : Cull RootSignature");
+
+	Safe_Release(signatureBlob);
+	Safe_Release(errBlob);
+
+	return this;
+}
+
+CRootSignature* CRootSignature::CreateCullDebugRootSignature()
+{
+	// 경계 구 디버그 보기 (CRenderer::Render_CullDebug, CullDebug.hlsl). 그리기 PSO 지만 정점 버퍼 없이 SV_VertexID 로 선을 만든다
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 0, D3D12_SHADER_VISIBILITY_VERTEX, 36);	// slot 0: b0 ViewProj, 고정한 절두체의 InvViewProj, first, count, mode, pad
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 0, 0, D3D12_SHADER_VISIBILITY_VERTEX);						// slot 1: t0 컬링 인스턴스 (경계 구)
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 1, 0, D3D12_SHADER_VISIBILITY_VERTEX);						// slot 2: t1 컬링 결과 (1 보임 / 0 잘림)
+
+	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
+	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());
+	rootSignatureDesc.pParameters		= mParams.data();
+	rootSignatureDesc.NumStaticSamplers = 0;
+	rootSignatureDesc.pStaticSamplers	= nullptr;
+	rootSignatureDesc.Flags				= D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+	ID3DBlob* signatureBlob = nullptr;
+	ID3DBlob* errBlob = nullptr;
+	HRESULT hr = D3D12SerializeRootSignature(&rootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signatureBlob, &errBlob);
+	if (errBlob)
+		OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
+	if (SUCCEEDED(hr))
+		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
+	else
+		MSG_BOX("Failed to Serialize : CullDebug RootSignature");
 
 	Safe_Release(signatureBlob);
 	Safe_Release(errBlob);

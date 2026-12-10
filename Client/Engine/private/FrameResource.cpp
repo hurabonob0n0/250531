@@ -25,6 +25,28 @@ void CFrameResource::Initialize(ID3D12Device* device)
     m_IndirectArgBuffer = CUploadBuffer<IndirectDrawArgs>::Create(device, MAX_INDIRECT_DRAWS, false);
     // Tank track deform data (stride 64)
     m_TrackDeformBuffer = CUploadBuffer<TrackDeformData>::Create(device, MAX_TRACK_DEFORMS, false);
+
+    // GPU-driven step 3: culling CS input (upload) + Default heap UAV buffers it writes
+    m_CullInstanceBuffer = CUploadBuffer<CullInstance>::Create(device, MAX_CULL_INSTANCES, false);
+
+    const CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT);
+    const CD3DX12_RESOURCE_DESC argDesc = CD3DX12_RESOURCE_DESC::Buffer(
+        static_cast<UINT64>(MAX_INDIRECT_DRAWS) * sizeof(IndirectDrawArgs), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    if (FAILED(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &argDesc,
+        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_GpuArgBuffer))))
+        MSG_BOX("Failed to Create : GpuArgBuffer");
+
+    const CD3DX12_RESOURCE_DESC visibleDesc = CD3DX12_RESOURCE_DESC::Buffer(
+        static_cast<UINT64>(MAX_VISIBLE_OBJECTS) * sizeof(UINT), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    if (FAILED(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &visibleDesc,
+        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_VisibleBuffer))))
+        MSG_BOX("Failed to Create : VisibleBuffer");
+
+    const CD3DX12_RESOURCE_DESC flagDesc = CD3DX12_RESOURCE_DESC::Buffer(
+        static_cast<UINT64>(MAX_CULL_INSTANCES) * sizeof(UINT), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    if (FAILED(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &flagDesc,
+        D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_CullFlagBuffer))))
+        MSG_BOX("Failed to Create : CullFlagBuffer");
 }
 
 void CFrameResource::Set_PassConstants(_uint index)
@@ -99,6 +121,10 @@ void CFrameResource::Free()
     Safe_Release(m_ObjectBuffer);
     Safe_Release(m_IndirectArgBuffer);
     Safe_Release(m_TrackDeformBuffer);
+    Safe_Release(m_CullInstanceBuffer);
+    Safe_Release(m_GpuArgBuffer);
+    Safe_Release(m_VisibleBuffer);
+    Safe_Release(m_CullFlagBuffer);
 }
 
 

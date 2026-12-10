@@ -49,7 +49,7 @@ VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID, uint instanceID : SV_Ins
 
 #ifdef OBJECT_BUFFER
     // GPU 주도 렌더링 1단계: 오브젝트 상수를 b0 이 아니라 StructuredBuffer 에서 읽는다 (인스턴스 하나 = 오브젝트 하나)
-    ObjectData obj = gObjectData[gObjectBase + instanceID];
+    ObjectData obj = LoadObjectData(instanceID);   // 3단계: visible 버퍼 → 오브젝트 버퍼
     float4x4 world = obj.WorldMat;
     vout.ObjInfo = uint3(obj.MaterialIndex, obj.ObjectType, obj.Team);
 #else

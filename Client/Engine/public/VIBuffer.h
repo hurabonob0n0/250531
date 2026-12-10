@@ -21,9 +21,16 @@ public:
 	D3D12_INDEX_BUFFER_VIEW		IndexBufferView()const;
 	D3D12_PRIMITIVE_TOPOLOGY	PrimitiveType()const;
 	UINT32						Get_IndexNum() const { return m_IndexNum; }	// GPU-driven step 2: DrawIndexed argument (whole index buffer)
+	/* GPU-driven step 3: bounding sphere of the vertex positions in mesh space (xyz center, w radius), from the bind AABB.
+	   Made in Create_Buffer from the first float3 of every vertex. w < 0 = unknown (never culled) */
+	const _float4&				Get_LocalSphere() const { return m_LocalSphere; }
 
 protected:
 	void DisposeUploaders();
+	void Compute_LocalSphere(const void* pVertices, UINT64 byteSize);	// needs m_VertexByteStride set; position = first float3
+
+protected:
+	_float4						m_LocalSphere = { 0.f, 0.f, 0.f, -1.f };
 
 protected:
 	ID3D12Resource* m_VertexBufferGPU;

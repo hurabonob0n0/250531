@@ -30,6 +30,10 @@ public:
 	// 3 = cube map t0, 4 = shadow map t1, 5 = root constant b2 (debug mode), 6 = root constant b3 (point light count),
 	// 7 = root SRV t2 space1 (point lights, same register as DefaultRS slot 9). Slots 1~4 match DefaultRS so the same binding helpers work
 	CRootSignature* CreateDeferredLightingRootSignature();
+	// GPU-driven step 3 frustum culling (compute): slot 0 = root constants b0 (planes 6 x float4 + first, count, enabled, pad = 28),
+	// 1 = root SRV t0 (cull instances), 2 = root UAV u0 (indirect args, raw), 3 = root UAV u1 (visible object indices)
+	CRootSignature* CreateCullRootSignature();
+	CRootSignature* CreateCullDebugRootSignature();	// debug view of culling bounding spheres (graphics)
 	 
 	vector<D3D12_ROOT_PARAMETER>	mParams{};
 	vector<D3D12_DESCRIPTOR_RANGE>	mRanges{};

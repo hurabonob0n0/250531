@@ -32,6 +32,7 @@ public:
 		UINT					IndexCount = 0;				// 0 = 인덱스 버퍼 전체. 지형 청크처럼 한 버퍼의 일부만 그릴 때
 		UINT					StartIndex = 0;
 		INT						BaseVertex = 0;
+		const _float4*			pLocalSphere = nullptr;		// 3단계 컬링용 경계 구 (메시 공간, xyz 중심 w 반지름). nullptr = pMesh->Get_LocalSphere()
 	};
 
 public:
@@ -84,11 +85,14 @@ private:
 		ObjectData		Data;
 		bool			HasTrack;
 		TrackDeformData	Track;
+		_float4			WorldSphere;	// 3단계: 월드 공간 경계 구 (컬링 CS 입력)
 	};
 	struct ARG_RANGE { _int First = -1; _uint Count = 0; };		// 인자 버퍼 안에서 (패스, 종류) 하나의 구간
 	vector<SubmittedInstance>	m_SubmittedInstances;			// 이번 프레임 제출분. Build_IndirectDraws 가 비운다
 	ID3D12CommandSignature*		m_InstancedCmdSignature = nullptr;	// VBV + IBV + 루트 상수(slot 13) + DrawIndexed
 	ARG_RANGE					m_ArgRanges[IPASS_END][IP_END];	// 이번 프레임 인자 구간. Count 0 = 그릴 것 없음
+	ARG_RANGE					m_ArgTotal;						// 3단계: 이번 프레임 인자 전체 구간 (템플릿 → GPU 인자 버퍼 복사 범위)
+	ARG_RANGE					m_CullRanges[IPASS_END];		// 3단계: 패스별 컬링 입력 구간 (m_CullInstanceBuffer)
 
 private:
 	class CGameInstance* m_GameInstance;
@@ -103,6 +107,8 @@ private:
 	void Render_Skinned();	// RG_SKINNED. Caller sets the skinned PSO for the pass
 	void Render_Instanced(INSTANCE_PIPELINE ePipeline, INSTANCE_PASS ePass);	// (종류, 패스) 의 인자 전부를 ExecuteIndirect 한 번으로. 부르는 쪽이 맞는 PSO 를 건다
 	void Run_Submitters();		// RG_SUBMIT 오브젝트의 Render() = 제출
+	void Dispatch_Culling();
+	void Render_CullDebug();	// 3단계 디버그: Z 키 = 경계 구(초록 보임 / 빨강 잘림), Q 키로 고정한 컬링 절두체(노랑)	// 3단계: 인자 템플릿 복사 → 컬링 CS (패스마다) → 배리어. Render() 의 커맨드 리스트 리셋 직후
 	void Build_IndirectDraws();	// Render() 시작: 제출분을 메시별로 정렬 → 오브젝트 버퍼 + 간접 인자 버퍼 채우기
 	HRESULT Create_CommandSignatures();
 	void Bind_ObjectBuffer();		// DefaultRS slot 12: this frame object buffer, slot 13: object base = 0, slot 14: track deform buffer

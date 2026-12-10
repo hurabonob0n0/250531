@@ -36,7 +36,7 @@ VertexOut VS(VertexIn vin, uint instanceID : SV_InstanceID)
 
 #ifdef OBJECT_BUFFER
     // GPU 주도 렌더링: 드론·제트기도 오브젝트 버퍼에서 읽는다
-    ObjectData obj = gObjectData[gObjectBase + instanceID];
+    ObjectData obj = LoadObjectData(instanceID);   // 3단계: visible 버퍼 → 오브젝트 버퍼
     float4x4 world = obj.WorldMat;
     vout.MaterialIndex = obj.MaterialIndex;
 #else

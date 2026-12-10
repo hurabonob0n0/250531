@@ -31,6 +31,12 @@ const wchar_t* CRenderer::Get_RenderPathName()
 
 // G-Buffer 썸네일 (H 키). Deferred 경로에서만 그린다 (Forward 는 G-Buffer 를 안 채운다)
 static bool  ShowGBufferThumbnails = true;
+static UINT  s_LastCullCount[2] = {};  // 상태 콘솔용: 지난 프레임 컬링 입력 수 (그림자, 메인)
+static UINT  s_LastArgCount = 0;       // 상태 콘솔용: 지난 프레임 간접 인자 수
+static bool  ShowCullSpheres = false;  // Z : 컬링 경계 구 보기 (메인 패스 기준, 초록 = 그려짐 / 빨강 = 잘림)
+static bool  FreezeCulling = false;    // Q : 컬링 카메라 고정 (고정한 순간의 카메라·그림자 절두체로 계속 컬링 → 카메라를 옮겨 잘린 것을 밖에서 본다)
+static _float4x4 FrozenViewProj[2];    // [IPASS_SHADOW], [IPASS_MAIN] 고정한 ViewProj
+static bool  GpuCulling = true;        // C : GPU 절두체 컬링 켜기/끄기 (끄면 CS 가 검사 없이 전부 '보임'으로 쓴다. 전/후 측정용)
 static bool  HideUI = false;           // F9 : UI(조준선, 체력바, 나침반) 숨기기. 스크린샷·영상 촬영용
 static const int GBUFFER_THUMBNAIL_COUNT = 5;   // 알베도, 노멀, 광택, 발광, 깊이
 
@@ -120,6 +126,9 @@ void CRenderer::ResetRenderObjects()
     for (auto& passRanges : m_ArgRanges)
         for (auto& range : passRanges)
             range = ARG_RANGE{};
+    m_ArgTotal = ARG_RANGE{};
+    for (auto& range : m_CullRanges)
+        range = ARG_RANGE{};
 }
 
 void CRenderer::ChangePSO(const string& PSOName)
@@ -204,6 +213,19 @@ void CRenderer::Submit_Draw(CVIBuffer* pMesh, const ObjectData& data, const SUBM
     inst.HasTrack = (desc.pTrack != nullptr);
     if (desc.pTrack)
         inst.Track = *desc.pTrack;
+
+    // 3단계: 메시 공간 경계 구 → 월드 공간 (중심은 월드 행렬로, 반지름은 가장 큰 축 스케일만큼). 모르면 무한대 = 컬링 안 함
+    const _float4 localSphere = desc.pLocalSphere ? *desc.pLocalSphere : pMesh->Get_LocalSphere();
+    if (localSphere.w < 0.f)
+        inst.WorldSphere = _float4(0.f, 0.f, 0.f, FLT_MAX);
+    else
+    {
+        const _matrix World = XMMatrixTranspose(XMLoadFloat4x4(&data.World));      // data.World 는 HLSL 용으로 전치돼 있다
+        const _vector vCenter = XMVector3TransformCoord(XMVectorSet(localSphere.x, localSphere.y, localSphere.z, 1.f), World);
+        const float fScale = max(XMVectorGetX(XMVector3Length(World.r[0])),
+            max(XMVectorGetX(XMVector3Length(World.r[1])), XMVectorGetX(XMVector3Length(World.r[2]))));
+        XMStoreFloat4(&inst.WorldSphere, XMVectorSetW(vCenter, localSphere.w * fScale));
+    }
     m_SubmittedInstances.push_back(inst);
 }
 
@@ -217,6 +239,9 @@ void CRenderer::Build_IndirectDraws()
     for (auto& passRanges : m_ArgRanges)
         for (auto& range : passRanges)
             range = ARG_RANGE{};
+    m_ArgTotal = ARG_RANGE{};
+    for (auto& range : m_CullRanges)
+        range = ARG_RANGE{};
 
     if (m_SubmittedInstances.empty())
         return;
@@ -271,8 +296,14 @@ void CRenderer::Build_IndirectDraws()
         pFrameResource->m_ObjectBuffer->CopyData(objectBase + static_cast<int>(i), inst.Data);
     }
 
-    // (2) 인자: 같은 그리기 구간 [runStart, runEnd) 마다, 패스별로 그 패스 비트가 있는 인스턴스(연속)를 인자 하나로
+    // (2) 인자 템플릿 + 컬링 입력
+    //   인자: 같은 그리기 구간 [runStart, i] 마다, 패스별로 그 패스 비트가 있는 인스턴스(연속)를 인자 하나로.
+    //         InstanceCount 는 0 으로 두고 컬링 CS 가 보이는 것만 세어 채운다 (C 키로 컬링을 꺼도 CS 는 돈다: 검사만 건너뛰고 전부 '보임')
+    //   ObjectBase = 이 인자가 쓰는 visible 버퍼 구간의 시작 = 패스 p 구간(p * MAX_OBJECT_DATA) + 그 인스턴스들의 오브젝트 칸.
+    //         인스턴스 수만큼 칸이 예약돼 있으니 보이는 것을 앞에서부터 채우면 된다 (VS: gObjectData[gVisibleObjects[ObjectBase + SV_InstanceID]])
+    struct ARG_SOURCE { size_t First; size_t Count; };     // 인자 하나가 맡는 인스턴스 (정렬된 배열 안의 연속 구간)
     vector<IndirectDrawArgs> args[IPASS_END][IP_END];
+    vector<ARG_SOURCE> sources[IPASS_END][IP_END];
     const _uint passBits[IPASS_END] = { PASS_SHADOW, PASS_MAIN };
     size_t runStart = 0;
     for (size_t i = 0; i < m_SubmittedInstances.size(); ++i)
@@ -299,46 +330,191 @@ void CRenderer::Build_IndirectDraws()
             IndirectDrawArgs arg{};
             arg.VBV = head.pMesh->VertexBufferView();
             arg.IBV = head.pMesh->IndexBufferView();
-            arg.ObjectBase = static_cast<UINT>(objectBase + first);
+            arg.ObjectBase = static_cast<UINT>(p * MAX_OBJECT_DATA + objectBase + first);
             arg.Draw.IndexCountPerInstance = head.IndexCount;
-            arg.Draw.InstanceCount = static_cast<UINT>(count);
+            arg.Draw.InstanceCount = 0;             // 컬링 CS 가 채운다
             arg.Draw.StartIndexLocation = head.StartIndex;
             arg.Draw.BaseVertexLocation = head.BaseVertex;
             arg.Draw.StartInstanceLocation = 0;     // SV_InstanceID 는 이 값과 상관없이 0 부터라 ObjectBase 로 넘긴다
             args[p][head.Pipeline].push_back(arg);
+            sources[p][head.Pipeline].push_back({ first, count });
         }
         runStart = i + 1;
     }
 
-    size_t argTotal = 0;
-    for (auto& passArgs : args)
-        for (auto& list : passArgs)
-            argTotal += list.size();
+    size_t argTotal = 0, cullTotal = 0;
+    for (int p = 0; p < IPASS_END; ++p)
+        for (int ip = 0; ip < IP_END; ++ip)
+        {
+            argTotal += args[p][ip].size();
+            for (const ARG_SOURCE& src : sources[p][ip])
+                cullTotal += src.Count;
+        }
 
     const _int argFirst = pFrameResource->Alloc_IndirectArgs(static_cast<_uint>(argTotal));
-    if (argFirst < 0)
+    if (argFirst < 0 || cullTotal > MAX_CULL_INSTANCES)
     {
-        OutputDebugStringW(L"[Renderer] MAX_INDIRECT_DRAWS exceeded, instanced objects skipped this frame\n");
+        OutputDebugStringW(L"[Renderer] MAX_INDIRECT_DRAWS / MAX_CULL_INSTANCES exceeded, instanced objects skipped this frame\n");
         m_SubmittedInstances.clear();
         return;
     }
 
-    _int cursor = argFirst;
+    // 인자 템플릿을 (패스, 종류) 순서로 이어 붙이고, 같은 순서로 컬링 입력을 쓴다 (패스마다 연속 → 디스패치 한 번)
+    _int argCursor = argFirst;
+    _uint cullCursor = 0;
     for (int p = 0; p < IPASS_END; ++p)
     {
+        m_CullRanges[p].First = static_cast<_int>(cullCursor);
         for (int ip = 0; ip < IP_END; ++ip)
         {
             const vector<IndirectDrawArgs>& list = args[p][ip];
             if (list.empty())
                 continue;
-            pFrameResource->m_IndirectArgBuffer->CopyRange(cursor, list.data(), static_cast<UINT>(list.size()));
-            m_ArgRanges[p][ip].First = cursor;
+            pFrameResource->m_IndirectArgBuffer->CopyRange(argCursor, list.data(), static_cast<UINT>(list.size()));
+            m_ArgRanges[p][ip].First = argCursor;
             m_ArgRanges[p][ip].Count = static_cast<_uint>(list.size());
-            cursor += static_cast<_int>(list.size());
+
+            for (size_t a = 0; a < list.size(); ++a)
+            {
+                const ARG_SOURCE& src = sources[p][ip][a];
+                for (size_t k = src.First, n = 0; n < src.Count; ++k)
+                {
+                    if ((m_SubmittedInstances[k].PassMask & passBits[p]) == 0)
+                        continue;       // 마스크 정렬 덕에 구간 안에는 이 패스 것만 있지만, 혹시 모를 경우를 위해 건너뛴다
+                    CullInstance ci{};
+                    ci.WorldSphere = m_SubmittedInstances[k].WorldSphere;
+                    ci.ObjectIndex = static_cast<UINT>(objectBase + k);
+                    ci.ArgIndex = static_cast<UINT>(argCursor + a);
+                    ci.VisibleBase = list[a].ObjectBase;
+                    pFrameResource->m_CullInstanceBuffer->CopyData(static_cast<int>(cullCursor++), ci);
+                    ++n;
+                }
+            }
+            argCursor += static_cast<_int>(list.size());
+        }
+        m_CullRanges[p].Count = cullCursor - static_cast<_uint>(m_CullRanges[p].First);
+    }
+
+    m_ArgTotal.First = argFirst;
+    m_ArgTotal.Count = static_cast<_uint>(argTotal);
+    s_LastCullCount[0] = m_CullRanges[IPASS_SHADOW].Count;
+    s_LastCullCount[1] = m_CullRanges[IPASS_MAIN].Count;
+    s_LastArgCount = m_ArgTotal.Count;
+    m_SubmittedInstances.clear();
+}
+
+// 3단계: 템플릿(업로드) → GPU 인자 버퍼(Default) 복사, 패스마다 컬링 CS, 배리어.
+// 버퍼는 ExecuteCommandLists 가 끝나면 COMMON 으로 돌아가므로(buffer state decay) 매 프레임 COMMON 에서 시작한다
+void CRenderer::Dispatch_Culling()
+{
+    if (m_ArgTotal.First < 0 || m_ArgTotal.Count == 0)
+        return;
+
+    CFrameResource* pFrameResource = m_GameInstance->Get_Current_FrameResource();
+    ID3D12Resource* pArgs = pFrameResource->Get_GpuArgBuffer();
+    ID3D12Resource* pVisible = pFrameResource->Get_VisibleBuffer();
+    ID3D12Resource* pFlags = pFrameResource->Get_CullFlagBuffer();         // 인스턴스별 결과 (Z 키 디버그 보기)
+    const UINT64 argOffset = static_cast<UINT64>(m_ArgTotal.First) * sizeof(IndirectDrawArgs);
+    const UINT64 argBytes = static_cast<UINT64>(m_ArgTotal.Count) * sizeof(IndirectDrawArgs);
+
+    BeginGpuEvent(m_CommandList, L"GPU Culling");
+
+    // (1) 템플릿 복사 (InstanceCount 0)
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pArgs, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST));
+    m_CommandList->CopyBufferRegion(pArgs, argOffset, pFrameResource->m_IndirectArgBuffer->Resource(), argOffset, argBytes);
+
+    // (2) 컬링: 인자 InstanceCount 에 InterlockedAdd, 보이는 오브젝트 칸을 visible 에
+    D3D12_RESOURCE_BARRIER toUav[3] = {
+        CD3DX12_RESOURCE_BARRIER::Transition(pArgs, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(pVisible, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(pFlags, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+    m_CommandList->ResourceBarrier(3, toUav);
+
+    {
+        m_CommandList->SetComputeRootSignature(m_GameInstance->GetRootSignature("CullRS"));
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("CullPSO"));
+        m_CommandList->SetComputeRootShaderResourceView(1, pFrameResource->m_CullInstanceBuffer->Resource()->GetGPUVirtualAddress());
+        m_CommandList->SetComputeRootUnorderedAccessView(2, pArgs->GetGPUVirtualAddress());
+        m_CommandList->SetComputeRootUnorderedAccessView(3, pVisible->GetGPUVirtualAddress());
+        m_CommandList->SetComputeRootUnorderedAccessView(4, pFlags->GetGPUVirtualAddress());
+
+        const bool isCameraValid = m_GameInstance->Is_CameraValid();
+        for (int p = 0; p < IPASS_END; ++p)
+        {
+            if (m_CullRanges[p].Count == 0)
+                continue;
+
+            // 평면 6개 (Gribb-Hartmann, 행 벡터 v * M): 열 4 ± 열 1/2, 열 3(near, D3D z >= 0), 열 4 - 열 3. 안쪽이 + 가 되게 정규화
+            struct CULL_CONSTANTS { _float4 Planes[6]; UINT First, Count, Enabled, Pad; } cc{};
+            _matrix VP = (p == IPASS_SHADOW) ? m_GameInstance->Get_ShadowViewProj() : m_GameInstance->Get_CameraViewProj();
+            if (FreezeCulling)
+                VP = XMLoadFloat4x4(&FrozenViewProj[p]);    // Q 키: 고정한 절두체로 컬링
+            const _matrix T = XMMatrixTranspose(VP);    // T.r[j] = VP 의 j 번째 열
+            const _vector planes[6] = { T.r[3] + T.r[0], T.r[3] - T.r[0], T.r[3] + T.r[1], T.r[3] - T.r[1], T.r[2], T.r[3] - T.r[2] };
+            for (int k = 0; k < 6; ++k)
+                XMStoreFloat4(&cc.Planes[k], XMPlaneNormalize(planes[k]));
+            cc.First = static_cast<UINT>(m_CullRanges[p].First);
+            cc.Count = m_CullRanges[p].Count;
+            cc.Enabled = (isCameraValid && GpuCulling) ? 1u : 0u;  // 카메라가 아직 없으면 행렬이 비어 있다 → 전부 보이게. C 키로 끄면 비교 측정용
+
+            m_CommandList->SetComputeRoot32BitConstants(0, sizeof(CULL_CONSTANTS) / 4, &cc, 0);
+            m_CommandList->Dispatch((cc.Count + 63) / 64, 1, 1);      // Cull.hlsl numthreads(64, 1, 1)
         }
     }
 
-    m_SubmittedInstances.clear();
+    // (3) 그리기 쪽 상태로. 두 디스패치는 서로 다른 칸만 쓰므로 그 사이 UAV 배리어는 필요 없다
+    D3D12_RESOURCE_BARRIER toRead[3] = {
+        CD3DX12_RESOURCE_BARRIER::Transition(pArgs, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT),
+        CD3DX12_RESOURCE_BARRIER::Transition(pVisible, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        CD3DX12_RESOURCE_BARRIER::Transition(pFlags, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) };
+    m_CommandList->ResourceBarrier(3, toRead);
+
+    EndGpuEvent(m_CommandList);
+}
+
+// 3단계 디버그 보기: 메인 패스 컬링 입력의 경계 구(초록 = 그려짐, 빨강 = 잘림)와 고정한 컬링 절두체(노랑)를 HDR RT 에 선으로.
+// 씬을 다 그린 뒤, 포스트프로세스 전에 부른다 (Bloom·톤매핑을 같이 탄다). 깊이 테스트는 켜고 쓰기는 끔
+void CRenderer::Render_CullDebug()
+{
+    const bool drawSpheres = ShowCullSpheres && m_CullRanges[IPASS_MAIN].Count > 0;
+    const bool drawFrustum = ShowCullSpheres && FreezeCulling;
+    if (!drawSpheres && !drawFrustum)
+        return;
+
+    CScopedGpuEvent gpuEvent(m_CommandList, L"Cull Debug (spheres)");
+    CFrameResource* pFrameResource = m_GameInstance->Get_Current_FrameResource();
+
+    D3D12_CPU_DESCRIPTOR_HANDLE hdrRtv = m_GameInstance->m_HDRTarget->Get_RTV();
+    D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_GameInstance->DepthStencilView();
+    m_CommandList->OMSetRenderTargets(1, &hdrRtv, true, &dsv);
+
+    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("CullDebugRS"));
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("CullDebugPSO"));
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+    m_CommandList->SetGraphicsRootShaderResourceView(1, pFrameResource->m_CullInstanceBuffer->Resource()->GetGPUVirtualAddress());
+    m_CommandList->SetGraphicsRootShaderResourceView(2, pFrameResource->Get_CullFlagBuffer()->GetGPUVirtualAddress());
+
+    struct CULL_DEBUG_CONSTANTS { _float4x4 ViewProj; _float4x4 FrozenInvViewProj; UINT First, Count, Mode, Pad; } dc{};
+    XMStoreFloat4x4(&dc.ViewProj, XMMatrixTranspose(m_GameInstance->Get_CameraViewProj()));
+    const _matrix frozen = XMLoadFloat4x4(&FrozenViewProj[IPASS_MAIN]);
+    XMStoreFloat4x4(&dc.FrozenInvViewProj, XMMatrixTranspose(XMMatrixInverse(nullptr, frozen)));
+    dc.First = static_cast<UINT>(m_CullRanges[IPASS_MAIN].First);
+    dc.Count = m_CullRanges[IPASS_MAIN].Count;
+
+    if (drawSpheres)
+    {
+        dc.Mode = 0;
+        m_CommandList->SetGraphicsRoot32BitConstants(0, sizeof(CULL_DEBUG_CONSTANTS) / 4, &dc, 0);
+        m_CommandList->DrawInstanced(3 * 32 * 2, dc.Count, 0, 0);     // 원 3개 x 선분 32개 x 정점 2개, 인스턴스 = 구
+    }
+    if (drawFrustum)
+    {
+        dc.Mode = 1;
+        m_CommandList->SetGraphicsRoot32BitConstants(0, sizeof(CULL_DEBUG_CONSTANTS) / 4, &dc, 0);
+        m_CommandList->DrawInstanced(12 * 2, 1, 0, 0);                // 모서리 12개
+    }
+
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }
 
 HRESULT CRenderer::Initialize(void* pArg)
@@ -351,10 +527,12 @@ HRESULT CRenderer::Initialize(void* pArg)
 void CRenderer::Render()
 {
     Run_Submitters();           // RG_SUBMIT (지형): 카메라·그림자 행렬이 다 정해진 지금 컬링해서 제출
-    Build_IndirectDraws();      // 오브젝트들이 제출한 인스턴스 → 오브젝트 버퍼 + 간접 인자 버퍼 (그림자/메인 패스가 같이 쓴다)
+    Build_IndirectDraws();      // 오브젝트들이 제출한 인스턴스 → 오브젝트 버퍼 + 인자 템플릿 + 컬링 입력 (그림자/메인 패스가 같이 쓴다)
 
 #pragma region ShadowPass
     m_GameInstance->Reset_CommandList_and_Allocator(m_GameInstance->GetPSO("ShadowPSO"));
+    Dispatch_Culling();         // 3단계: 그래픽 패스보다 먼저 GPU 가 보이는 인스턴스만 인자 버퍼에 남긴다 (PSO 는 바로 아래서 다시 건다)
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowPSO"));
     BeginGpuEvent(m_CommandList, L"Shadow");
     m_GameInstance->Set_DescriptorHeap();
     m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("DefaultRS"));
@@ -408,6 +586,7 @@ void CRenderer::Render()
         Render_Scene_Forward();
     else
         Render_Scene_Deferred();
+    Render_CullDebug();         // Z 키: 컬링 경계 구 / Q 키로 고정한 절두체 (HDR RT 에 선으로)
 
     BeginGpuEvent(m_CommandList, L"PostProcess (Bloom + Tonemap)");
 
@@ -532,6 +711,7 @@ void CRenderer::Bind_ObjectBuffer()
     m_CommandList->SetGraphicsRootShaderResourceView(12, m_GameInstance->Get_Current_FrameResource()->Get_ObjectBufferAddress());
     m_CommandList->SetGraphicsRoot32BitConstant(13, 0, 0);
     m_CommandList->SetGraphicsRootShaderResourceView(14, m_GameInstance->Get_Current_FrameResource()->m_TrackDeformBuffer->Resource()->GetGPUVirtualAddress());
+    m_CommandList->SetGraphicsRootShaderResourceView(15, m_GameInstance->Get_Current_FrameResource()->Get_VisibleBuffer()->GetGPUVirtualAddress());
 }
 
 // slot 11 궤도 리그 (탱크 궤도 링크 이동, Common.hlsl 의 TrackLinkMove). 모든 탱크가 같은 버퍼를 쓴다
@@ -559,6 +739,23 @@ void CRenderer::Handle_DebugKeys()
     const bool UseDeferred = (RenderPath != RP_FORWARD);
 
     // H : G-Buffer 썸네일 켜기/끄기
+    if (m_GameInstance->Key_Down('Z'))
+        ShowCullSpheres = !ShowCullSpheres;
+    if (m_GameInstance->Key_Down('Q'))
+    {
+        FreezeCulling = !FreezeCulling;
+        if (FreezeCulling)
+        {
+            XMStoreFloat4x4(&FrozenViewProj[IPASS_SHADOW], m_GameInstance->Get_ShadowViewProj());
+            XMStoreFloat4x4(&FrozenViewProj[IPASS_MAIN], m_GameInstance->Get_CameraViewProj());
+        }
+        OutputDebugStringW(FreezeCulling ? L"[Renderer] culling camera FROZEN\n" : L"[Renderer] culling camera follows\n");
+    }
+    if (m_GameInstance->Key_Down('C'))
+    {
+        GpuCulling = !GpuCulling;
+        OutputDebugStringW(GpuCulling ? L"[Renderer] GPU culling ON\n" : L"[Renderer] GPU culling OFF\n");
+    }
     if (m_GameInstance->Key_Down('H'))
         ShowGBufferThumbnails = !ShowGBufferThumbnails;
 
@@ -877,7 +1074,7 @@ void CRenderer::Update_StatusConsole()
     for (int i = 0; i < 20; ++i)
         bloomBar += (i < bloomSteps) ? L'#' : L'-';
 
-    wchar_t lines[12][160];
+    wchar_t lines[16][160];
     int n = 0;
     swprintf_s(lines[n++], L" 탱크 렌더러 상태 (0.25초마다 갱신)");
     swprintf_s(lines[n++], L" ------------------------------------------------------------------");
@@ -889,6 +1086,8 @@ void CRenderer::Update_StatusConsole()
     swprintf_s(lines[n++], L" 화면 보기       [오른쪽]     : %s", debugNames[DebugMode]);
     swprintf_s(lines[n++], L" Bloom 보기      [B]          : %s", bloomViewNames[BloomDebugView]);
     swprintf_s(lines[n++], L" G-Buffer 썸네일 [H]          : %s", ShowGBufferThumbnails ? (RenderPath != RP_FORWARD ? L"켬 (알베도 | 노멀 | 광택 | 발광 | 깊이)" : L"켬 (Forward 에서는 안 보임)") : L"끔");
+    swprintf_s(lines[n++], L" GPU 컬링        [C]          : %s  (검사 그림자 %u + 메인 %u 인스턴스, 간접 인자 %u개)", GpuCulling ? L"켬" : L"끔 (전부 그림)", s_LastCullCount[0], s_LastCullCount[1], s_LastArgCount);
+    swprintf_s(lines[n++], L" 경계 구 보기    [Z] / 고정 [Q] : %s / %s", ShowCullSpheres ? L"켬 (초록 그려짐, 빨강 잘림)" : L"끔", FreezeCulling ? L"컬링 카메라 고정 (노란 절두체)" : L"카메라 따라감");
     swprintf_s(lines[n++], L" 프레임                       : %.2f ms  (%.0f fps, CPU+GPU 합. 경로별 GPU 시간은 PIX 로)", msPerFrame, 1000.0 / msPerFrame);
 
     std::vector<std::wstring> allLines(lines, lines + n);
@@ -1011,7 +1210,7 @@ void CRenderer::Render_Instanced(INSTANCE_PIPELINE ePipeline, INSTANCE_PASS ePas
     // 토폴로지는 시그니처로 바꿀 수 없어서 직접 건다 (VBV / IBV 는 인자마다 시그니처가 건다)
     m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
-    ID3D12Resource* pArgBuffer = m_GameInstance->Get_Current_FrameResource()->m_IndirectArgBuffer->Resource();
+    ID3D12Resource* pArgBuffer = m_GameInstance->Get_Current_FrameResource()->Get_GpuArgBuffer();     // 3단계: 컬링 CS 가 InstanceCount 를 채운 Default 힙 버퍼
     m_CommandList->ExecuteIndirect(m_InstancedCmdSignature, range.Count,
         pArgBuffer, static_cast<UINT64>(range.First) * sizeof(IndirectDrawArgs),
         nullptr, 0);     // 개수 버퍼 없음: 항상 range.Count 개 (3단계에서 GPU 가 센 개수로 바꿀 수 있는 자리)

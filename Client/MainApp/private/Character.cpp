@@ -253,8 +253,17 @@ void CCharacter::LateTick(float fTimeDelta)
 	XMStoreFloat4x4(&data.World, XMMatrixTranspose(XMLoadFloat4x4(&m_WorldMatrix)));	// CBBinding::Set_WorldMatrix 와 같이 전치
 	data.ExtraIndex = static_cast<UINT>(iFirst);
 
+	// 3단계 컬링용 경계 구: 정점 버퍼의 바인드 포즈 구는 애니메이션으로 팔다리가 벗어날 수 있어서
+	// 모델 전체 바인드 포즈 AABB 를 감싸는 구에 여유(1.5배)를 준다 (모델 공간 → 렌더러가 m_WorldMatrix 로 옮긴다)
+	const _float3 vMin = m_pModel->Get_BoundsMin();
+	const _float3 vMax = m_pModel->Get_BoundsMax();
+	const _float3 vHalf((vMax.x - vMin.x) * 0.5f, (vMax.y - vMin.y) * 0.5f, (vMax.z - vMin.z) * 0.5f);
+	const _float4 vSphere((vMin.x + vMax.x) * 0.5f, (vMin.y + vMax.y) * 0.5f, (vMin.z + vMax.z) * 0.5f,
+		sqrtf(vHalf.x * vHalf.x + vHalf.y * vHalf.y + vHalf.z * vHalf.z) * 1.5f);
+
 	CRenderer::SUBMIT_DESC desc{};
 	desc.Pipeline = CRenderer::IP_SKINNED;
+	desc.pLocalSphere = &vSphere;
 	for (_uint i = 0; i < m_pModel->Get_NumMeshes(); ++i)
 	{
 		data.MaterialIndex = m_MeshMaterials[i];

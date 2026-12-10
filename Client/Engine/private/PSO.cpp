@@ -198,6 +198,13 @@ CPSO* CPSO::set_Cull_None()
     return this;
 }
 
+// Debug line drawing (GPU-driven step 3 sphere view). Bind D3D_PRIMITIVE_TOPOLOGY_LINELIST when drawing
+CPSO* CPSO::SetLineTopology()
+{
+    m_PsoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE;
+    return this;
+}
+
 // 깊이 버퍼를 바인딩하지 않는 패스용 (Bloom bright pass / blur: 절반 해상도라 메인 DSV 와 크기도 안 맞는다)
 // DSVFormat 을 UNKNOWN 으로 해야 DSV 없이 그려도 PSO 와 바인딩 상태가 일치한다
 CPSO* CPSO::SetNoDepthStencil()
@@ -234,6 +241,16 @@ CPSO* CPSO::set_Blend_Additive()
     blenddesc.LogicOp = D3D12_LOGIC_OP_NOOP;
     blenddesc.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     m_PsoDesc.BlendState.RenderTarget[0] = blenddesc;
+    return this;
+}
+
+CPSO* CPSO::Create_ComputePSO(ID3D12RootSignature* RS, CShader* CS)
+{
+    D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
+    desc.pRootSignature = RS;
+    desc.CS = { CS->Get(), CS->Get_Buffer_Size() };
+    if (FAILED(GETDEVICE->CreateComputePipelineState(&desc, IID_PPV_ARGS(&m_PSO))))
+        MSG_BOX("Failed to Create : Compute PSO");
     return this;
 }
 

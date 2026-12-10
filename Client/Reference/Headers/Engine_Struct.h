@@ -70,6 +70,17 @@ namespace Engine
 	};
 	static_assert(sizeof(TrackDeformData) == 64, "TrackDeformData 크기가 Common.hlsl 과 달라짐");
 
+	/* GPU 주도 렌더링 3단계: 컬링 CS 입력 하나 (= 한 패스에서 검사할 인스턴스 하나). 32B, Shaders1/Cull.hlsl 의 CullInstance 와 같아야 한다 */
+	struct ENGINE_DLL CullInstance
+	{
+		XMFLOAT4	WorldSphere;	/* 0  : 월드 공간 경계 구 (xyz 중심, w 반지름) */
+		UINT		ObjectIndex;	/* 16 : 오브젝트 버퍼 칸 */
+		UINT		ArgIndex;		/* 20 : 인자 버퍼 칸 (보이면 그 인자의 InstanceCount 를 1 올린다) */
+		UINT		VisibleBase;	/* 24 : = 그 인자의 ObjectBase. 보이는 칸 번호를 visible[VisibleBase + slot] 에 쓴다 */
+		UINT		Pad;			/* 28 */
+	};
+	static_assert(sizeof(CullInstance) == 32, "CullInstance 크기가 Cull.hlsl 과 달라짐");
+
 	/* GPU 주도 렌더링 2단계: ExecuteIndirect 인자 하나 (= 메시 하나를 N 개 인스턴스로 그리기). 56B
 	   커맨드 시그니처(CRenderer::Create_CommandSignatures)의 인자 순서와 똑같아야 한다. GPU 는 인자를 빈틈없이 이어서 읽는다.
 	   루트 상수(4B)를 맨 앞에 두면 C++ 은 VBV 안의 UINT64 때문에 4B 패딩을 넣어 어긋난다 → 8B 정렬인 VBV/IBV 를 앞에, DrawIndexed 는 반드시 마지막 */

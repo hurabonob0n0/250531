@@ -28,7 +28,7 @@ VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID, uint instanceID : SV_Ins
 
 #ifdef OBJECT_BUFFER
     // GPU 주도 렌더링 1단계: 그림자도 같은 오브젝트 버퍼에서 읽는다 (Default.hlsl VS 와 같은 칸)
-    ObjectData obj = gObjectData[gObjectBase + instanceID];
+    ObjectData obj = LoadObjectData(instanceID);   // 3단계: visible 버퍼 → 오브젝트 버퍼
     float4x4 world = obj.WorldMat;
     vout.MaterialIndex = obj.MaterialIndex;
 #else

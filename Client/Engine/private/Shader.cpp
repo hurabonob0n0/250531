@@ -10,6 +10,9 @@ CShader::CShader(SHADER_TYPE ST, const wstring& filepath, const D3D_SHADER_MACRO
 	case Engine::CShader::ST_PS:
 		m_Shader = d3dUtil::CompileShader(filepath, defines, "PS", "ps_5_1");
 		break;
+	case Engine::CShader::ST_CS:
+		m_Shader = d3dUtil::CompileShader(filepath, defines, "CS", "cs_5_1");
+		break;
 	default:
 		break;
 	}

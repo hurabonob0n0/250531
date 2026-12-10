@@ -538,5 +538,11 @@
     <FxCompile Include="..\bin\Shaders1\DeferredLighting.hlsl">
       <Filter>shader</Filter>
     </FxCompile>
+    <FxCompile Include="..\bin\Shaders1\CullDebug.hlsl">
+      <Filter>shader</Filter>
+    </FxCompile>
+    <FxCompile Include="..\bin\Shaders1\Cull.hlsl">
+      <Filter>shader</Filter>
+    </FxCompile>
   </ItemGroup>
 </Project>

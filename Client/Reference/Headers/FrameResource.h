@@ -36,6 +36,12 @@ public:
     // Tank track deform data (ObjectData.ExtraIndex points here). -1 when MAX_TRACK_DEFORMS is used up.
     _int Alloc_TrackDeforms(_uint count);
 
+    // GPU-driven step 3: Default heap buffers the culling CS writes. Created in COMMON; buffers decay back to
+    // COMMON after every ExecuteCommandLists, so each frame starts its barriers from COMMON (CRenderer::Dispatch_Culling).
+    ID3D12Resource* Get_GpuArgBuffer() const { return m_GpuArgBuffer; }       // IndirectDrawArgs x MAX_INDIRECT_DRAWS (UAV, raw)
+    ID3D12Resource* Get_VisibleBuffer() const { return m_VisibleBuffer; }     // uint x MAX_VISIBLE_OBJECTS (UAV / VS SRV)
+    ID3D12Resource* Get_CullFlagBuffer() const { return m_CullFlagBuffer; }   // uint x MAX_CULL_INSTANCES: 1 visible / 0 culled (debug sphere view)
+
     // Skinning (week 3): bone palettes of all characters this frame, packed back to back.
     // Returns the first element index, or -1 when MAX_SKIN_MATRICES is used up.
     _int Alloc_BonePalette(_uint count);
@@ -55,6 +61,14 @@ public:
     CUploadBuffer<ObjectData>* m_ObjectBuffer = nullptr;
     CUploadBuffer<IndirectDrawArgs>* m_IndirectArgBuffer = nullptr; // ExecuteIndirect arguments (upload heap = GENERIC_READ, readable as INDIRECT_ARGUMENT)
     CUploadBuffer<TrackDeformData>* m_TrackDeformBuffer = nullptr;  // StructuredBuffer<TrackDeform> gTrackDeform (t6, space1), MAX_TRACK_DEFORMS
+    CUploadBuffer<CullInstance>* m_CullInstanceBuffer = nullptr;    // culling CS input (t0 of CullRS), MAX_CULL_INSTANCES. m_IndirectArgBuffer is now the template (InstanceCount 0)
+
+private:
+    ID3D12Resource* m_GpuArgBuffer = nullptr;
+    ID3D12Resource* m_VisibleBuffer = nullptr;
+    ID3D12Resource* m_CullFlagBuffer = nullptr;
+
+public:
 
 public:
     _uint UsedObjectCBIndex = 0;

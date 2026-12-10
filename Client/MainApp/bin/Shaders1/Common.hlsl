@@ -76,6 +76,15 @@ cbuffer cbObjectBase : register(b4)
     uint gObjectBase;
 };
 
+// GPU 주도 렌더링 3단계: 컬링 CS 가 보이는 인스턴스의 오브젝트 칸 번호만 앞에서부터 채운 버퍼 (DefaultRS slot 15, 루트 SRV, VS 만).
+// gObjectBase 는 이제 이 버퍼 안의 위치(인자의 ObjectBase)라서 오브젝트 데이터는 한 번 더 거쳐서 읽는다
+StructuredBuffer<uint> gVisibleObjects : register(t7, space1);
+
+ObjectData LoadObjectData(uint instanceID)
+{
+    return gObjectData[gVisibleObjects[gObjectBase + instanceID]];
+}
+
 #ifdef SKINNED
 // Week 3 skinning. Bone palette of the character being drawn (DefaultRS slot 10, root SRV).
 // gBonePalette[i] = Offset[i] * Global[i]: mesh space -> bone space -> posed model space.
