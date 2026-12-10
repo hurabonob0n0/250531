@@ -120,6 +120,7 @@ void CFrameResourceMgr::SignalAndAdvance()
 	m_CommandQueue->Signal(m_MainFence, m_MainFenceValue);
 	m_FrameResources[m_CurrentFrameIndex]->Set_Fence_Value(m_MainFenceValue);
 	m_FrameResources[m_CurrentFrameIndex]->Reset_ObjectCBIndex();
+	m_FrameResources[m_CurrentFrameIndex]->Reset_ObjectBufferIndex();
 }
 
 void CFrameResourceMgr::Set_ObjectConstantBufferIndex(_uint& CBIndex)

@@ -121,6 +121,14 @@ CRootSignature* CRootSignature::CreateDefaultGraphicsRootSignature()
 	// 링크 핀 경로 + 정점별 경로 위치. 모든 탱크가 같은 버퍼 하나를 쓴다 (CGameInstance::Create_TrackRigBuffer)
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 4, 1, D3D12_SHADER_VISIBILITY_VERTEX);
 
+	// slot 12: 오브젝트 데이터 StructuredBuffer<ObjectData> (t5, space1). 루트 SRV, 정점 셰이더만 (GPU 주도 렌더링 1단계)
+	// FrameResource 의 m_ObjectBuffer 전체를 건다. PS 에 필요한 값(머티리얼 인덱스 등)은 VS 가 넘겨준다
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 5, 1, D3D12_SHADER_VISIBILITY_VERTEX);
+
+	// slot 13: 루트 상수 (b4) 1개 = gObjectBase. Draw 마다 이번 인스턴스들의 첫 칸
+	// (SV_InstanceID 는 StartInstanceLocation 과 상관없이 0 부터라서 따로 넘긴다. 나중에 ExecuteIndirect 인자로도 바꿀 수 있는 자리)
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 4, 0, D3D12_SHADER_VISIBILITY_VERTEX, 1);
+
 	auto staticSamplers = GetStaticSamplers();
 
 	D3D12_ROOT_SIGNATURE_FLAGS rootSignatureFlags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;

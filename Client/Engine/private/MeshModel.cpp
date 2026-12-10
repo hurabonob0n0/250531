@@ -98,10 +98,10 @@ HRESULT CMeshModel::Initialize(void* pArg)
 	return S_OK;
 }
 
-HRESULT CMeshModel::Render(_uint iMeshIndex)
+HRESULT CMeshModel::Render(_uint iMeshIndex, _uint iInstanceNum)
 {
-	/* iMeshIndex에 해당하는 메시만 그린다. */
-	m_Meshes[iMeshIndex]->Render();
+	/* iMeshIndex에 해당하는 메시만 그린다. iInstanceNum 개를 DrawIndexedInstanced 한 번으로 */
+	m_Meshes[iMeshIndex]->Render(static_cast<int>(iInstanceNum));
 
 	return S_OK;
 }

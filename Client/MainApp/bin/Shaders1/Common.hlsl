@@ -39,6 +39,21 @@ struct InstanceData
     float ObjPad2;
 };
 
+// GPU 주도 렌더링 1단계: 오브젝트별 데이터 (112B). Engine_Struct.h 의 ObjectData 와 순서·크기가 정확히 같아야 한다.
+struct ObjectData
+{
+    float4x4    WorldMat;       // 0
+    float4      UVScaleOffset;  // 64  : uv * xy + zw (옛 gTexTransform 대신)
+    uint        MaterialIndex;  // 80
+    uint        ExtraIndex;     // 84  : 추가 데이터 칸 (탱크 궤도), 0xFFFFFFFF = 없음
+    uint        ObjectType;     // 88  : 옛 gObjPad0 (지형 작전 구역 1, UI 모드 1~3)
+    uint        Team;           // 92  : 옛 gObjPad1 (팀 색)
+    float       Param;          // 96  : 옛 gObjPad2 (HP·게이지 값, 포탄 궤적 나이)
+    uint        ObjPadA;        // 100
+    uint        ObjPadB;        // 104
+    uint        ObjPadC;        // 108
+};
+
 TextureCube gCubeMap : register(t0);
 Texture2D gShadowMap : register(t1);
 
@@ -50,6 +65,16 @@ Texture2D gTextureMaps[500] : register(t2);
 // The texture array will occupy registers t0, t1, ..., t3 in space0. 
 StructuredBuffer<MaterialData> gMaterialData : register(t0, space1);
 StructuredBuffer<InstanceData> gInstanceData : register(t1, space1);
+// GPU 주도 렌더링 1단계: 오브젝트 데이터 (DefaultRS slot 12, 루트 SRV, 정점 셰이더만). t2 space1 은 gPointLights 가 쓰고 있어서 t5
+// OBJECT_BUFFER 로 컴파일한 VS 만 읽는다: gObjectData[gObjectBase + SV_InstanceID]
+StructuredBuffer<ObjectData> gObjectData : register(t5, space1);
+
+// 이번 Draw 의 첫 오브젝트 칸 (DefaultRS slot 13, 루트 상수 1개).
+// SV_InstanceID 는 DrawIndexedInstanced 의 StartInstanceLocation 과 상관없이 항상 0 부터 세기 때문에 시작 칸을 따로 넘긴다
+cbuffer cbObjectBase : register(b4)
+{
+    uint gObjectBase;
+};
 
 #ifdef SKINNED
 // Week 3 skinning. Bone palette of the character being drawn (DefaultRS slot 10, root SRV).

@@ -39,6 +39,26 @@ namespace Engine
 		XMFLOAT4 TrackLink = XMFLOAT4{};
 	};
 
+	/* GPU 주도 렌더링 1단계: 오브젝트별 데이터. FrameResource 마다 StructuredBuffer<ObjectData> 하나에 모으고,
+	   셰이더는 gObjects[gObjectBase + SV_InstanceID] 로 읽는다. ObjectConstants / InstanceData 를 대체할 예정.
+	   StructuredBuffer 는 sizeof 가 그대로 stride 이므로 Shaders1/Common.hlsl 의 ObjectData 와 순서·크기가 정확히 같아야 한다.
+	   대부분의 오브젝트가 쓰는 작은 값만 여기 둔다. 크고 드문 값(탱크 궤도 64B)은 ExtraIndex 로 다른 버퍼를 가리킨다. */
+	struct ENGINE_DLL ObjectData
+	{
+		XMFLOAT4X4 World = XMFLOAT4X4{};						/* 0   */
+		XMFLOAT4   UVScaleOffset = XMFLOAT4{ 1.f, 1.f, 0.f, 0.f };	/* 64  : uv * xy + zw. 이펙트 스프라이트 시트, UI. 옛 TexTransform(4x4) 대신 */
+		UINT       MaterialIndex = 0;							/* 80  */
+		UINT       ExtraIndex = 0xFFFFFFFF;					/* 84  : 추가 데이터 버퍼 칸 (탱크 궤도). 0xFFFFFFFF = 없음 */
+		UINT       ObjectType = 0;							/* 88  : 옛 ObjPad0. 지형 작전 구역 1, UI 모드 1~3 */
+		UINT       Team = 0;								/* 92  : 옛 ObjPad1. 팀 색 (Mesh.cpp), UI */
+		float      Param = 0.f;								/* 96  : 옛 ObjPad2. HP·팀 게이지 값(UI), 포탄 궤적 나이 */
+		UINT       Pad0 = 0;								/* 100 */
+		UINT       Pad1 = 0;								/* 104 */
+		UINT       Pad2 = 0;								/* 108 */
+	};
+	static_assert(sizeof(ObjectData) == 112, "ObjectData 크기가 Common.hlsl 과 달라짐");
+	static_assert(sizeof(ObjectData) % 16 == 0, "ObjectData 는 16바이트 배수로");
+
 	struct ENGINE_DLL Light
 	{
 		DirectX::XMFLOAT3 Strength = { 0.5f, 0.5f, 0.5f };

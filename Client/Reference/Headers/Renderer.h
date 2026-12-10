@@ -8,7 +8,7 @@ class CRenderObject;
 class ENGINE_DLL CRenderer : public CComponent
 {
 public:
-	enum RENDERGROUP { RG_PRIORITY, RG_NONLIGHT, RG_NONBLEND, RG_BLEND, RG_UI,RG_BULLETPATH, RG_SKINNED, RG_END };	// RG_SKINNED: skinned characters (week 3), own PSOs in shadow / forward / G-Buffer passes
+	enum RENDERGROUP { RG_PRIORITY, RG_NONLIGHT, RG_NONBLEND, RG_BLEND, RG_UI,RG_BULLETPATH, RG_SKINNED, RG_INSTANCED, RG_END };	// RG_SKINNED: skinned characters (week 3), own PSOs in shadow / forward / G-Buffer passes. RG_INSTANCED: object buffer instancing (GPU-driven step 1), same idea
 
 public:
 	CRenderer(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pCommandList ,class CGameInstance* pGameInstance);
@@ -47,6 +47,8 @@ private:
 	void Render_UI();
 	void Render_BulletPath();
 	void Render_Skinned();	// RG_SKINNED. Caller sets the skinned PSO for the pass
+	void Render_Instanced();	// RG_INSTANCED. Caller sets the instanced PSO for the pass (Shadow/GBuffer)InstancedPSO
+	void Bind_ObjectBuffer();		// DefaultRS slot 12: this frame object buffer, slot 13: object base = 0
 	void Bind_DefaultRS_for_MainPass();	// DefaultRS + PassCB(0) + shadow map + texture table + debug mode
 	void Bind_TrackRig();				// DefaultRS slot 11: tank track rig buffer (TrackLinkMove in Common.hlsl)
 	void Handle_DebugKeys();			// debug view / bloom / tonemap / forward-deferred keys

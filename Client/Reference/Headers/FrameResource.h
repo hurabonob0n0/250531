@@ -13,9 +13,10 @@ class ENGINE_DLL CFrameResource : public CBase
 
 public:
     void Initialize(ID3D12Device* device);
-    ID3D12CommandAllocator* Get_Current_CmdListAlloc() { return m_CmdListAlloc; }
-    UINT64                  Get_Fence_Value() { return m_Fence; }
-    void                    Set_Fence_Value(UINT64 fenceValue) { m_Fence = fenceValue; }
+    ID3D12CommandAllocator*         Get_Current_CmdListAlloc() { return m_CmdListAlloc; }
+    UINT64                          Get_Fence_Value() { return m_Fence; }
+    void                            Set_Fence_Value(UINT64 fenceValue) { m_Fence = fenceValue; }
+    D3D12_GPU_VIRTUAL_ADDRESS       Get_ObjectBufferAddress() { return m_ObjectBuffer->Resource()->GetGPUVirtualAddress(); }
 
 public:
     void Set_PassConstants(_uint index);
@@ -25,6 +26,8 @@ public:
 public:
     void Set_ObjectConstantBufferIndex(_uint& CBIndex);
     void Reset_ObjectCBIndex() { UsedObjectCBIndex = 0; UsedBonePaletteCount = 0; }
+    _int Alloc_Objects(_uint count);
+    void Reset_ObjectBufferIndex() { UsedObjectBufferIndex = 0; }
 
     // Skinning (week 3): bone palettes of all characters this frame, packed back to back.
     // Returns the first element index, or -1 when MAX_SKIN_MATRICES is used up.
@@ -42,9 +45,11 @@ public:
     CUploadBuffer<InstanceData>* m_InstanceCB = nullptr;
     CUploadBuffer<Light>* m_PointLightBuffer = nullptr;    // dynamic point lights for the deferred lighting pass (MAX_POINT_LIGHTS)
     CUploadBuffer<_float4x4>* m_BonePaletteBuffer = nullptr; // StructuredBuffer<float4x4> gBonePalette (t3, space1), MAX_SKIN_MATRICES
+    CUploadBuffer<ObjectData>* m_ObjectBuffer = nullptr;
 
 public:
     _uint UsedObjectCBIndex = 0;
+    _uint UsedObjectBufferIndex = 0;
     _uint UsedBonePaletteCount = 0;
 
 public:

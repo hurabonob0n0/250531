@@ -26,7 +26,7 @@ public:
 	virtual HRESULT Initialize_Prototype(const string& strModelFilePath, _fmatrix PivotMatrix = XMMatrixIdentity(), _uint type = 0);
 	virtual HRESULT Initialize(void* pArg);
 	void Update();
-	HRESULT Render(_uint iMeshIndex);
+	HRESULT Render(_uint iMeshIndex, _uint iInstanceNum = 1);	// iInstanceNum > 1: 오브젝트 버퍼 인스턴싱 (CTree, RG_INSTANCED)
 
 private:
 	_uint						m_iNumMeshes = { 0 };

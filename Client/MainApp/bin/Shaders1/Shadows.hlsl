@@ -19,17 +19,30 @@ struct VertexOut
 {
 	float4 PosH    : SV_POSITION;
 	float2 TexC    : TEXCOORD;
+	nointerpolation uint MaterialIndex : MATINDEX;	// PS 가 b0 대신 이걸 읽는다 (Default.hlsl 의 ObjInfo.x 와 같은 이유)
 };
 
-VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID)
+VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 {
 	VertexOut vout = (VertexOut)0.0f;
 
-	MaterialData matData = gMaterialData[gMaterialIndex];
-	
-#ifdef SKINNED
+#ifdef OBJECT_BUFFER
+    // GPU 주도 렌더링 1단계: 그림자도 같은 오브젝트 버퍼에서 읽는다 (Default.hlsl VS 와 같은 칸)
+    ObjectData obj = gObjectData[gObjectBase + instanceID];
+    float4x4 world = obj.WorldMat;
+    vout.MaterialIndex = obj.MaterialIndex;
+#else
+    float4x4 world = gWorld;
+    vout.MaterialIndex = gMaterialIndex;
+#endif
+
+	MaterialData matData = gMaterialData[vout.MaterialIndex];
+
+#if defined(SKINNED)
     // The shadow has to follow the animated pose too (same skinning as Default.hlsl).
     float3 posL = mul(float4(vin.PosL, 1.0f), SkinMatrix(vin.BoneIndices, vin.BoneWeights)).xyz;
+#elif defined(OBJECT_BUFFER)
+    float3 posL = vin.PosL;     // 궤도 변형 없음 (b0 값이라)
 #else
     // Same link movement and bend as Default.hlsl, otherwise the track shadow would not match the track.
     float3 posL = vin.PosL;
@@ -39,13 +52,17 @@ VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID)
 #endif
 
     // Transform to world space.
-    float4 posW = mul(float4(posL, 1.0f), gWorld);
+    float4 posW = mul(float4(posL, 1.0f), world);
 
     // Transform to homogeneous clip space.
     vout.PosH = mul(posW, gViewProj);
-	
+
 	// Output vertex attributes for interpolation across triangle.
+#ifdef OBJECT_BUFFER
+    float4 texC = float4(vin.TexC * obj.UVScaleOffset.xy + obj.UVScaleOffset.zw, 0.0f, 1.0f);
+#else
 	float4 texC = mul(float4(vin.TexC, 0.0f, 1.0f), gTexTransform);
+#endif
 	vout.TexC = mul(texC, matData.MatTransform).xy;
 	
     return vout;
@@ -57,7 +74,7 @@ VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID)
 void PS(VertexOut pin) 
 {
 	// Fetch the material data.
-	MaterialData matData = gMaterialData[gMaterialIndex];
+	MaterialData matData = gMaterialData[pin.MaterialIndex];
 	float4 diffuseAlbedo = matData.DiffuseAlbedo;
     uint diffuseMapIndex = matData.DiffuseMapIndex;
 	

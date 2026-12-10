@@ -95,6 +95,13 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_ShaderMgr->AddShader("SkinnedVS", CShader::ST_VS, L"../bin/Shaders1/Default.hlsl", skinnedDefines);
 		m_ShaderMgr->AddShader("ShadowSkinnedVS", CShader::ST_VS, L"../bin/Shaders1/Shadows.hlsl", skinnedDefines);
 	}
+	// GPU 주도 렌더링 1단계: 오브젝트 상수를 StructuredBuffer(slot 12)에서 gObjectData[gObjectBase + SV_InstanceID] 로 읽는 VS.
+	// 스키닝과 같은 방식으로 VS 만 따로 컴파일하고 PS 는 그대로 쓴다 (PS 는 b0 대신 VS 가 넘긴 ObjInfo / MaterialIndex 를 읽는다)
+	{
+		static const D3D_SHADER_MACRO objectBufferDefines[] = { { "OBJECT_BUFFER", "1" }, { nullptr, nullptr } };
+		m_ShaderMgr->AddShader("InstancedVS", CShader::ST_VS, L"../bin/Shaders1/Default.hlsl", objectBufferDefines);
+		m_ShaderMgr->AddShader("ShadowInstancedVS", CShader::ST_VS, L"../bin/Shaders1/Shadows.hlsl", objectBufferDefines);
+	}
 
 	//PSOMgr
 	// 렌더타겟 포맷 기준으로 PSO 를 두 묶음으로 나눈다 (PSO 의 RTVFormats 는 실제 바인딩한 RT 포맷과 같아야 한다)
@@ -305,6 +312,39 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_PSOMgr->AddPSO("ShadowSkinnedPSO", CPSO::Create()->
 			SetInputLayout(CPSO::IT_ANIM_MESH)->
 			SetVS(m_ShaderMgr->GetShaderObj("ShadowSkinnedVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("ShadowPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			setForShadow()->
+			Create_PSO());
+	}
+
+	// 오브젝트 버퍼 인스턴싱 PSO 3개 (GPU 주도 렌더링 1단계, RG_INSTANCED). VS 만 OBJECT_BUFFER 버전이고 나머지는 짝 PSO 와 같다
+	//   InstancedPSO        : Forward 경로 (DefaultPSO 짝)
+	//   GBufferInstancedPSO : Deferred 기하 패스 (GBufferPSO 짝)
+	//   ShadowInstancedPSO  : 그림자 패스 (ShadowPSO 짝)
+	{
+		const DXGI_FORMAT gbufferFormats[GBUFFER_COUNT] = {
+			GBUFFER_FORMAT_ALBEDO, GBUFFER_FORMAT_NORMAL, GBUFFER_FORMAT_MATERIAL, GBUFFER_FORMAT_EMISSIVE };
+
+		m_PSOMgr->AddPSO("InstancedPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("InstancedVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("DefaultPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			SetRTVFormat(HDR_FORMAT)->
+			Create_PSO());
+
+		m_PSOMgr->AddPSO("GBufferInstancedPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("InstancedVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("GBufferPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			SetRTVFormats(GBUFFER_COUNT, gbufferFormats)->
+			Create_PSO());
+
+		m_PSOMgr->AddPSO("ShadowInstancedPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("ShadowInstancedVS"))->
 			SetPS(m_ShaderMgr->GetShaderObj("ShadowPS"))->
 			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
 			setForShadow()->

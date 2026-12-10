@@ -109,6 +109,11 @@ void CRenderer::ResetRenderObjects()
         Safe_Release(pRenderObject);
     }
     m_vRenderObjects[RG_SKINNED].clear();
+
+    for (auto& pRenderObject : m_vRenderObjects[RG_INSTANCED]) {
+        Safe_Release(pRenderObject);
+    }
+    m_vRenderObjects[RG_INSTANCED].clear();
 }
 
 void CRenderer::ChangePSO(const string& PSOName)
@@ -158,10 +163,13 @@ void CRenderer::Render()
     // slot 10 본 팔레트: 캐릭터가 Render() 에서 자기 구간 주소로 바꿔 건다. 여기서는 비어 있지 않게 버퍼 시작만 걸어 둔다
     m_CommandList->SetGraphicsRootShaderResourceView(10, m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0));
     Bind_TrackRig();
+    Bind_ObjectBuffer();
     m_GameInstance->Set_ShadowPass(true);
     Render_NonBlend();
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowSkinnedPSO"));   // 스키닝 캐릭터도 그림자를 드리운다
     Render_Skinned();
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowInstancedPSO")); // 오브젝트 버퍼 인스턴싱 (나무)
+    Render_Instanced();
     m_GameInstance->Set_ShadowPass(false);
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_GameInstance->m_ShadowMap->m_Resource,
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_GENERIC_READ));
@@ -303,6 +311,16 @@ void CRenderer::Bind_DefaultRS_for_MainPass()
     // slot 10 본 팔레트 (스키닝 캐릭터가 Render() 에서 자기 구간으로 다시 건다)
     m_CommandList->SetGraphicsRootShaderResourceView(10, m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0));
     Bind_TrackRig();
+    Bind_ObjectBuffer();
+}
+
+// slot 12 오브젝트 버퍼 (GPU 주도 렌더링 1단계). 이번 프레임 FrameResource 의 m_ObjectBuffer 전체를 건다
+// 오브젝트는 LateTick 에서 Alloc_Objects 로 받은 칸에 데이터를 채우고, Render() 에서 slot 13 에 자기 첫 칸만 바꿔 건다
+// 다른 오브젝트가 Draw 할 때 slot 13 이 쓰레기 값이 아니도록 0 으로 둔다
+void CRenderer::Bind_ObjectBuffer()
+{
+    m_CommandList->SetGraphicsRootShaderResourceView(12, m_GameInstance->Get_Current_FrameResource()->Get_ObjectBufferAddress());
+    m_CommandList->SetGraphicsRoot32BitConstant(13, 0, 0);
 }
 
 // slot 11 궤도 리그 (탱크 궤도 링크 이동, Common.hlsl 의 TrackLinkMove). 모든 탱크가 같은 버퍼를 쓴다
@@ -410,6 +428,9 @@ void CRenderer::Render_Scene_Forward()
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SkinnedPSO"));
     Render_Skinned();
 
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("InstancedPSO"));
+    Render_Instanced();
+
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("EffectPSO"));
     Render_Blend();
 
@@ -453,6 +474,9 @@ void CRenderer::Render_Scene_Deferred()
 
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferSkinnedPSO"));
     Render_Skinned();
+
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferInstancedPSO"));
+    Render_Instanced();
     EndGpuEvent(m_CommandList);
 
     // (2) 라이팅 패스 -----------------------------------------------------------
@@ -740,6 +764,23 @@ void CRenderer::Render_Skinned()
     }
     if (PassNum == 1)
         m_vRenderObjects[RG_SKINNED].clear();
+}
+
+// 오브젝트 버퍼 인스턴싱 (GPU 주도 렌더링 1단계). Render_Skinned 와 같은 규칙:
+// 그림자 패스(PassNum 2)와 메인 패스(PassNum 1)에서 두 번 그리고, 메인 패스에서 목록을 비운다
+// PSO 는 부르는 쪽이 패스에 맞게 건다 (ShadowInstancedPSO / InstancedPSO / GBufferInstancedPSO)
+void CRenderer::Render_Instanced()
+{
+    for (auto& pGameObject : m_vRenderObjects[RG_INSTANCED])
+    {
+        pGameObject->Render();
+        if (PassNum == 1)
+            Safe_Release(pGameObject);
+    }
+    if (PassNum == 1)
+        m_vRenderObjects[RG_INSTANCED].clear();
+
+    m_CommandList->SetGraphicsRoot32BitConstant(13, 0, 0);   // 오브젝트가 바꿔 둔 첫 칸을 되돌린다
 }
 
 void CRenderer::Render_Blend()
