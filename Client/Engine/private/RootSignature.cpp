@@ -129,6 +129,10 @@ CRootSignature* CRootSignature::CreateDefaultGraphicsRootSignature()
 	// (SV_InstanceID 는 StartInstanceLocation 과 상관없이 0 부터라서 따로 넘긴다. 나중에 ExecuteIndirect 인자로도 바꿀 수 있는 자리)
 	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 4, 0, D3D12_SHADER_VISIBILITY_VERTEX, 1);
 
+	// slot 14: 탱크 궤도 변형 데이터 StructuredBuffer<TrackDeform> (t6, space1). 루트 SRV, 정점 셰이더만
+	// ObjectData.ExtraIndex 가 칸 번호. FrameResource 의 m_TrackDeformBuffer 전체를 건다 (CRenderer::Bind_ObjectBuffer)
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 6, 1, D3D12_SHADER_VISIBILITY_VERTEX);
+
 	auto staticSamplers = GetStaticSamplers();
 
 	D3D12_ROOT_SIGNATURE_FLAGS rootSignatureFlags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;

@@ -215,7 +215,7 @@ void CTank::LateTick(float fTimeDelta)
 	if (!_myPlayer && !_isSpawn)
 		return;
 
-	__super::LateTick(fTimeDelta);
+	/* 렌더 그룹 등록(__super::LateTick)은 맨 끝으로 옮겼다: 이번 프레임 뼈 행렬이 다 나온 뒤에 제출해야 해서 */
 
 	/*  ★ 반드시 Set_Tank_Element_from_ServerData() 보다 먼저 부를 것.
 		그 함수가 m_TransformCom / m_fPotapRotation 을 읽어 뼈에 꽂으므로,
@@ -294,6 +294,33 @@ void CTank::LateTick(float fTimeDelta)
 
 	UpdateAudio(fTimeDelta);
 
+	/* 뼈 행렬(m_VIBuffer->Update)이 위 Set_Tank_Element_* 에서 끝났으니 여기서 그리기 방식을 고른다 */
+	if (Is_PosinImageView())
+		__super::LateTick(fTimeDelta);		// 예전 경로: RG_NONBLEND → Render() (포신 조준 화면, 팀원 코드 그대로)
+	else
+		Submit_Meshes();					// 오브젝트 버퍼 + ExecuteIndirect
+
+}
+
+bool CTank::Is_PosinImageView() const
+{
+	if (!_myPlayer)
+		return false;
+
+	const auto PosMode = Network_Manager::GetInstance()->MyPosMode;
+	return (PosMode == POS_MASTER || PosMode == POS_POSU)
+		&& Network_Manager::GetInstance()->MyControlTarget == CONTROL_POSIN;
+}
+
+void CTank::Submit_Meshes()
+{
+	/* Render() 의 평소 경로와 같은 메시: 0~54 중 6~12, 15~21 제외. 궤도 메시는 CModel 이 변형 값도 같이 넘긴다 */
+	for (_uint i = 0; i < 55; ++i)
+	{
+		if ((i >= 6 && i <= 12) || (i >= 15 && i <= 21))
+			continue;
+		m_VIBuffer->Submit_Mesh(m_RendererCom, i);
+	}
 }
 
 

@@ -23,6 +23,8 @@ void CFrameResource::Initialize(ID3D12Device* device)
     m_ObjectBuffer = CUploadBuffer<ObjectData>::Create(device, MAX_OBJECT_DATA, false);
     // ExecuteIndirect arguments (stride 56, no 256-byte alignment)
     m_IndirectArgBuffer = CUploadBuffer<IndirectDrawArgs>::Create(device, MAX_INDIRECT_DRAWS, false);
+    // Tank track deform data (stride 64)
+    m_TrackDeformBuffer = CUploadBuffer<TrackDeformData>::Create(device, MAX_TRACK_DEFORMS, false);
 }
 
 void CFrameResource::Set_PassConstants(_uint index)
@@ -67,6 +69,16 @@ _int CFrameResource::Alloc_IndirectArgs(_uint count)
     return first;
 }
 
+_int CFrameResource::Alloc_TrackDeforms(_uint count)
+{
+    if (UsedTrackDeformCount + count > MAX_TRACK_DEFORMS)
+        return -1;
+
+    const _int first = static_cast<_int>(UsedTrackDeformCount);
+    UsedTrackDeformCount += count;
+    return first;
+}
+
 
 CFrameResource* CFrameResource::Create(ID3D12Device* device)
 {
@@ -86,6 +98,7 @@ void CFrameResource::Free()
     Safe_Release(m_BonePaletteBuffer);
     Safe_Release(m_ObjectBuffer);
     Safe_Release(m_IndirectArgBuffer);
+    Safe_Release(m_TrackDeformBuffer);
 }
 
 

@@ -68,18 +68,25 @@ VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID, uint instanceID : SV_Ins
     float3 normalL  = mul(vin.NormalL, (float3x3)skin);
     float3 tangentL = mul(vin.TangentU, (float3x3)skin);
 #elif defined(OBJECT_BUFFER)
-    // 궤도 변형(gTrackLink 등)은 b0 값이라 여기서는 안 한다. 오브젝트 버퍼로 그리는 건 나무 같은 강체뿐
+    // 탱크 궤도만 ExtraIndex 로 변형 값을 가리킨다. 나머지(나무, 탱크 차체 등)는 0xFFFFFFFF → 그대로
     float3 posL     = vin.PosL;
     float3 normalL  = vin.NormalL;
     float3 tangentL = vin.TangentU;
+    if (obj.ExtraIndex != 0xFFFFFFFF)
+    {
+        TrackDeform td = gTrackDeform[obj.ExtraIndex];
+        TrackLinkMove(vertexID, td, posL, normalL, tangentL);
+        posL.z += TrackSag(posL, td);
+    }
 #else
     // Tank track (no-op for every other mesh): first slide the links along the loop so the
     // track turns, then bend the bottom run onto the road wheels at the moved position.
     float3 posL     = vin.PosL;
     float3 normalL  = vin.NormalL;
     float3 tangentL = vin.TangentU;
-    TrackLinkMove(vertexID, posL, normalL, tangentL);
-    posL.z += TrackSag(posL);
+    TrackDeform td = TrackDeformFromCB();
+    TrackLinkMove(vertexID, td, posL, normalL, tangentL);
+    posL.z += TrackSag(posL, td);
 #endif
 
     // Transform to world space.

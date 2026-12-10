@@ -155,3 +155,4 @@
 #define MAX_OBJECT_DATA 4096
 // GPU 주도 렌더링 2단계: 한 프레임 ExecuteIndirect 인자 수 (= 그리는 메시 종류 수 합계, IndirectDrawArgs 56B)
 #define MAX_INDIRECT_DRAWS      1024
+#define MAX_TRACK_DEFORMS       256     // 탱크 궤도 변형 데이터 칸 (탱크 1대 = 2칸)

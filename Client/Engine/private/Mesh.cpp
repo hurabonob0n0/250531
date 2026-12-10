@@ -88,7 +88,28 @@ void CMesh::Set_Bone(const vector<class CBone*> Bones)
 
 void CMesh::Set_Team(int team)
 {
+	m_iTeam = static_cast<_uint>(team);
 	m_CBBinding->Set_Pad1(team);
+}
+
+bool CMesh::Make_ObjectData(ObjectData& outData, TrackDeformData& outTrack)
+{
+	/* Same as Update(): CBBinding::Set_WorldMatrix transposes for HLSL (column_major) */
+	_float4x4 mat = m_Bone->Get_CombinedMatrix();
+	XMStoreFloat4x4(&outData.World, XMMatrixTranspose(XMLoadFloat4x4(&mat)));
+	outData.MaterialIndex = (m_iMaterialOverride >= 0) ? static_cast<_uint>(m_iMaterialOverride) : m_iMaterialIndex;
+	outData.Team = m_iTeam;
+	/* UVScaleOffset default (1,1,0,0) = identity TexTransform, ObjectType 0 */
+
+	const bool hasTrack = (m_TrackSagB.w >= 0.5f) || (m_TrackLink.w >= 0.5f);
+	if (hasTrack)
+	{
+		outTrack.SagA = m_TrackSagA;
+		outTrack.SagB = m_TrackSagB;
+		outTrack.Param = m_TrackParam;
+		outTrack.Link = m_TrackLink;
+	}
+	return hasTrack;
 }
 
 _float4x4 CMesh::Get_CombinedMatrix()
@@ -130,6 +151,7 @@ void CMesh::Set_MaterialIndexOffset(_uint MatOffset)
 
 void CMesh::Set_MaterialIndex(_uint Matindex)
 {
+	m_iMaterialOverride = static_cast<_int>(Matindex);
 	m_CBBinding->Set_MaterialIndex(Matindex);
 }
 

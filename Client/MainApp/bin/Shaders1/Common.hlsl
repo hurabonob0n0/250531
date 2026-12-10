@@ -121,6 +121,30 @@ cbuffer cbPerObject : register(b0)
                             // z = first float of this track in gTrackRig, w = on/off
 };
 
+// 탱크 궤도 변형 값 4개 (64B). Engine_Struct.h 의 TrackDeformData 와 순서·크기가 같아야 한다.
+// b0 경로는 TrackDeformFromCB() 로, 오브젝트 버퍼 경로는 gTrackDeform[obj.ExtraIndex] 로 만든다
+struct TrackDeform
+{
+    float4 SagA;
+    float4 SagB;
+    float4 Param;
+    float4 Link;
+};
+
+TrackDeform TrackDeformFromCB()
+{
+    TrackDeform td;
+    td.SagA  = gTrackSagA;
+    td.SagB  = gTrackSagB;
+    td.Param = gTrackParam;
+    td.Link  = gTrackLink;
+    return td;
+}
+
+// GPU 주도 렌더링: 궤도 메시만 쓰는 추가 데이터 (DefaultRS slot 14, 루트 SRV, 정점 셰이더만).
+// ObjectData.ExtraIndex 가 이 버퍼의 칸 번호. 0xFFFFFFFF 면 변형 없음
+StructuredBuffer<TrackDeform> gTrackDeform : register(t6, space1);
+
 // Tank track rig, one buffer for every tank (CGameInstance::Create_TrackRigBuffer, DefaultRS slot 11).
 // Per track, in floats: raw pin path (x, z) * count | even pin path (x, z) * count | anchor per vertex.
 StructuredBuffer<float> gTrackRig : register(t4, space1);
@@ -171,13 +195,13 @@ float2 TrackRotateLike(float2 v, float2 from, float2 to)
     return float2(v.x * c - v.y * s, v.x * s + v.y * c);
 }
 
-void TrackLinkMove(uint vertexID, inout float3 posL, inout float3 normalL, inout float3 tangentL)
+void TrackLinkMove(uint vertexID, TrackDeform td, inout float3 posL, inout float3 normalL, inout float3 tangentL)
 {
-    if (gTrackLink.w < 0.5f)
+    if (td.Link.w < 0.5f)
         return;
 
-    const int  count      = (int)gTrackLink.y;
-    const uint rawBase    = (uint)gTrackLink.z;
+    const int  count      = (int)td.Link.y;
+    const uint rawBase    = (uint)td.Link.z;
     const uint evenBase   = rawBase + (uint)count * 2;
     const uint anchorBase = rawBase + (uint)count * 4;
 
@@ -186,7 +210,7 @@ void TrackLinkMove(uint vertexID, inout float3 posL, inout float3 normalL, inout
 
     float2 fromPosition, fromTangent, toPosition, toTangent;
     TrackSamplePath(rawBase,  count, anchor,                fromPosition, fromTangent);
-    TrackSamplePath(evenBase, count, anchor + gTrackLink.x, toPosition,   toTangent);
+    TrackSamplePath(evenBase, count, anchor + td.Link.x, toPosition,   toTangent);
 
     posL.xz     = toPosition + TrackRotateLike(posL.xz - fromPosition, fromTangent, toTangent);
     normalL.xz  = TrackRotateLike(normalL.xz,  fromTangent, toTangent);
@@ -202,21 +226,21 @@ void TrackLinkMove(uint vertexID, inout float3 posL, inout float3 normalL, inout
 // travel arrives in gTrackSagA/B as a model-space Y offset, so moving a vertex down means
 // adding to local z. Returns the offset to add to PosL.z.
 //---------------------------------------------------------------------------------------
-float TrackSag(float3 posL)
+float TrackSag(float3 posL, TrackDeform td)
 {
-    if (gTrackSagB.w < 0.5f)
+    if (td.SagB.w < 0.5f)
         return 0.0f;
 
     float sags[7] =
     {
-        gTrackSagA.x, gTrackSagA.y, gTrackSagA.z, gTrackSagA.w,
-        gTrackSagB.x, gTrackSagB.y, gTrackSagB.z
+        td.SagA.x, td.SagA.y, td.SagA.z, td.SagA.w,
+        td.SagB.x, td.SagB.y, td.SagB.z
     };
 
-    float spacing = (gTrackParam.y - gTrackParam.x) / 6.0f;
+    float spacing = (td.Param.y - td.Param.x) / 6.0f;
 
     // Position along the wheel line, in wheel units (0 = front wheel, 6 = rear wheel).
-    float t = (posL.x - gTrackParam.x) / spacing;
+    float t = (posL.x - td.Param.x) / spacing;
 
     int   i = (int) floor(clamp(t, 0.0f, 5.0f));
     float f = saturate(t - (float) i);
@@ -230,7 +254,7 @@ float TrackSag(float3 posL)
     // amount, otherwise the wheels poke out through the side of the track. Only above that
     // line does it fade out, up to the top run which rests on the return rollers and must
     // not move at all.
-    float height = saturate((posL.z - gTrackParam.w) / (gTrackParam.z - gTrackParam.w));
+    float height = saturate((posL.z - td.Param.w) / (td.Param.z - td.Param.w));
 
     return -sag * endFade * height;
 }

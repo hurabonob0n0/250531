@@ -52,6 +52,12 @@ public:
 	void Set_TrackLink(const _float4& Link) { m_TrackLink = Link; }
 
 public:
+	/* GPU-driven rendering: the same values Update() puts in the CBBinding, for CRenderer::Submit_Instance.
+	   Call after Update() (the bone combined matrix must be final). Returns true when this mesh is a
+	   track with bending or link movement on; then outTrack is filled. */
+	bool Make_ObjectData(ObjectData& outData, TrackDeformData& outTrack);
+
+public:
 	char				m_szName[MAX_PATH] = "";
 	_uint				m_iMaterialIndex = { 0 };
 	CBone*				m_Bone = nullptr;
@@ -62,6 +68,8 @@ private:
 	_float4				m_TrackSagB = {};
 	_float4				m_TrackParam = {};
 	_float4				m_TrackLink = {};
+	_uint				m_iTeam = 0;					/* same value as CBBinding Pad1 */
+	_int				m_iMaterialOverride = -1;		/* Set_MaterialIndex value, -1 = use m_iMaterialIndex */
 
 private:
 #if USE_ASSIMP_BAKE

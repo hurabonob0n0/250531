@@ -38,6 +38,8 @@ public:
 	void Invalidate_Bones();
 	void Update();
 	HRESULT Render(_uint iMeshIndex);
+	/* GPU-driven rendering: submit one mesh to the renderer (object buffer + ExecuteIndirect) instead of Render(). Call after Update(). */
+	void Submit_Mesh(class CRenderer* pRenderer, _uint iMeshIndex);
 	void Make_Root_Combined_Matrix(_fmatrix WorldMat = XMMatrixIdentity());
 	void Multiply_Mesh_Combined_Matrix(_uint iMeshIndex, _fmatrix WorldMat = XMMatrixIdentity());
 	void Set_Transform_Matrix(_uint iMeshIndex, _fmatrix WorldMat = XMMatrixIdentity());

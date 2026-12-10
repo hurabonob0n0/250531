@@ -173,11 +173,19 @@ HRESULT CRenderer::Create_CommandSignatures()
     return S_OK;
 }
 
-void CRenderer::Submit_Instance(CVIBuffer* pMesh, const ObjectData& data)
+void CRenderer::Submit_Instance(CVIBuffer* pMesh, const ObjectData& data, const TrackDeformData* pTrack)
 {
     if (pMesh == nullptr)
         return;
-    m_SubmittedInstances.push_back({ pMesh, data });
+
+    SubmittedInstance inst{};
+    inst.Key = pMesh->VertexBufferView().BufferLocation;
+    inst.pMesh = pMesh;
+    inst.Data = data;
+    inst.HasTrack = (pTrack != nullptr);
+    if (pTrack)
+        inst.Track = *pTrack;
+    m_SubmittedInstances.push_back(inst);
 }
 
 // Render() 시작에서 한 번. 제출된 인스턴스를 메시별로 모아
@@ -192,36 +200,52 @@ void CRenderer::Build_IndirectDraws()
     if (m_SubmittedInstances.empty())
         return;
 
-    // 같은 메시끼리 붙이기. 메시 안의 순서는 상관없다
+    // 같은 메시(= 같은 정점 버퍼)끼리 붙이기. 메시 안의 순서는 상관없다
     std::sort(m_SubmittedInstances.begin(), m_SubmittedInstances.end(),
-        [](const SubmittedInstance& a, const SubmittedInstance& b) { return a.pMesh < b.pMesh; });
+        [](const SubmittedInstance& a, const SubmittedInstance& b) { return a.Key < b.Key; });
 
     _uint meshCount = 1;
-    for (size_t i = 1; i < m_SubmittedInstances.size(); ++i)
-        if (m_SubmittedInstances[i].pMesh != m_SubmittedInstances[i - 1].pMesh)
+    _uint trackCount = 0;
+    for (size_t i = 0; i < m_SubmittedInstances.size(); ++i)
+    {
+        if (i > 0 && m_SubmittedInstances[i].Key != m_SubmittedInstances[i - 1].Key)
             ++meshCount;
+        if (m_SubmittedInstances[i].HasTrack)
+            ++trackCount;
+    }
 
     CFrameResource* pFrameResource = m_GameInstance->Get_Current_FrameResource();
     const _int objectBase = pFrameResource->Alloc_Objects(static_cast<_uint>(m_SubmittedInstances.size()));
     const _int argFirst = pFrameResource->Alloc_IndirectArgs(meshCount);
-    if (objectBase < 0 || argFirst < 0)
+    const _int trackFirst = (trackCount > 0) ? pFrameResource->Alloc_TrackDeforms(trackCount) : 0;
+    if (objectBase < 0 || argFirst < 0 || trackFirst < 0)
     {
-        OutputDebugStringW(L"[Renderer] MAX_OBJECT_DATA or MAX_INDIRECT_DRAWS exceeded, instanced objects skipped this frame\n");
+        OutputDebugStringW(L"[Renderer] MAX_OBJECT_DATA / MAX_INDIRECT_DRAWS / MAX_TRACK_DEFORMS exceeded, instanced objects skipped this frame\n");
         m_SubmittedInstances.clear();
         return;
     }
 
     _uint argIndex = 0;
+    _uint trackIndex = 0;
     size_t runStart = 0;
     for (size_t i = 0; i < m_SubmittedInstances.size(); ++i)
     {
-        pFrameResource->m_ObjectBuffer->CopyData(objectBase + static_cast<int>(i), m_SubmittedInstances[i].Data);
+        SubmittedInstance& inst = m_SubmittedInstances[i];
 
-        const bool runEnds = (i + 1 == m_SubmittedInstances.size()) || (m_SubmittedInstances[i + 1].pMesh != m_SubmittedInstances[i].pMesh);
+        // 궤도 메시: 변형 값을 궤도 버퍼 다음 칸에 넣고 그 칸 번호를 ExtraIndex 로 (셰이더가 gTrackDeform[ExtraIndex] 로 읽는다)
+        if (inst.HasTrack)
+        {
+            const _int slot = trackFirst + static_cast<_int>(trackIndex++);
+            pFrameResource->m_TrackDeformBuffer->CopyData(slot, inst.Track);
+            inst.Data.ExtraIndex = static_cast<UINT>(slot);
+        }
+        pFrameResource->m_ObjectBuffer->CopyData(objectBase + static_cast<int>(i), inst.Data);
+
+        const bool runEnds = (i + 1 == m_SubmittedInstances.size()) || (m_SubmittedInstances[i + 1].Key != inst.Key);
         if (!runEnds)
             continue;
 
-        CVIBuffer* pMesh = m_SubmittedInstances[i].pMesh;
+        CVIBuffer* pMesh = inst.pMesh;     // 같은 구간은 GPU 버퍼가 같으니 아무 원소의 것이나 써도 된다
 
         IndirectDrawArgs arg{};
         arg.VBV = pMesh->VertexBufferView();
@@ -430,6 +454,7 @@ void CRenderer::Bind_ObjectBuffer()
 {
     m_CommandList->SetGraphicsRootShaderResourceView(12, m_GameInstance->Get_Current_FrameResource()->Get_ObjectBufferAddress());
     m_CommandList->SetGraphicsRoot32BitConstant(13, 0, 0);
+    m_CommandList->SetGraphicsRootShaderResourceView(14, m_GameInstance->Get_Current_FrameResource()->m_TrackDeformBuffer->Resource()->GetGPUVirtualAddress());
 }
 
 // slot 11 궤도 리그 (탱크 궤도 링크 이동, Common.hlsl 의 TrackLinkMove). 모든 탱크가 같은 버퍼를 쓴다

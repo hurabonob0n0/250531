@@ -194,6 +194,10 @@ private:		//For PosinCrosshair
 	void Tick_For_Posin_Image(float fTimeDelta);
 	void Render_For_Posin_Image();
 
+private:	/* GPU 주도 렌더링: 평소에는 메시를 렌더러에 제출만 하고(ExecuteIndirect), 포신 조준 화면만 예전 Render() 경로 */
+	bool Is_PosinImageView() const;
+	void Submit_Meshes();
+
 	void CheckRespawnKeyInput();
 public:
 	void setRespawn();

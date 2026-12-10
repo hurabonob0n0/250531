@@ -36,8 +36,10 @@ public:
 	/* GPU 주도 렌더링 2단계: 오브젝트는 Draw 를 직접 부르지 않고 "이 메시를 이 데이터로 하나 그려 달라" 고 제출만 한다.
 	   LateTick 에서 부른다 (BeginFrame 뒤, Render 앞). 렌더러가 Render() 시작에서 메시별로 모아
 	   오브젝트 버퍼 + 간접 인자 버퍼를 채우고, 그림자/메인 패스마다 ExecuteIndirect 한 번으로 전부 그린다.
-	   pMesh 는 그 프레임이 끝날 때까지 살아 있어야 한다 (AddRef 안 함). 삼각형 리스트, 인덱스 버퍼 전체를 그린다 */
-	void Submit_Instance(CVIBuffer* pMesh, const ObjectData& data);
+	   pMesh 는 그 프레임이 끝날 때까지 살아 있어야 한다 (AddRef 안 함). 삼각형 리스트, 인덱스 버퍼 전체를 그린다.
+	   pTrack: 탱크 궤도 메시만 넘긴다. 렌더러가 궤도 버퍼에 복사하고 data.ExtraIndex 를 채운다 (nullptr = 변형 없음)
+	   묶는 기준은 메시 포인터가 아니라 정점 버퍼 GPU 주소: Clone 한 메시는 CVIBuffer 객체는 달라도 GPU 버퍼는 같아서 한 Draw 로 묶인다 */
+	void Submit_Instance(CVIBuffer* pMesh, const ObjectData& data, const TrackDeformData* pTrack = nullptr);
 
 private:
 	vector<CRenderObject*> m_vRenderObjects[RG_END];
@@ -45,8 +47,11 @@ private:
 
 	/* 2단계 간접 그리기 */
 	struct SubmittedInstance {
-		CVIBuffer*	pMesh;
-		ObjectData	Data;
+		UINT64			Key;		// 정점 버퍼 GPU 주소 (정렬·묶기 기준)
+		CVIBuffer*		pMesh;
+		ObjectData		Data;
+		bool			HasTrack;
+		TrackDeformData	Track;
 	};
 	vector<SubmittedInstance>	m_SubmittedInstances;			// 이번 프레임 제출분. Build_IndirectDraws 가 비운다
 	ID3D12CommandSignature*		m_InstancedCmdSignature = nullptr;	// VBV + IBV + 루트 상수(slot 13) + DrawIndexed
@@ -67,7 +72,7 @@ private:
 	void Render_Instanced();	// 제출된 인스턴스 전부를 ExecuteIndirect 한 번으로. 부르는 쪽이 패스에 맞는 (Shadow/GBuffer)InstancedPSO 를 건다
 	void Build_IndirectDraws();	// Render() 시작: 제출분을 메시별로 정렬 → 오브젝트 버퍼 + 간접 인자 버퍼 채우기
 	HRESULT Create_CommandSignatures();
-	void Bind_ObjectBuffer();		// DefaultRS slot 12: this frame object buffer, slot 13: object base = 0
+	void Bind_ObjectBuffer();		// DefaultRS slot 12: this frame object buffer, slot 13: object base = 0, slot 14: track deform buffer
 	void Bind_DefaultRS_for_MainPass();	// DefaultRS + PassCB(0) + shadow map + texture table + debug mode
 	void Bind_TrackRig();				// DefaultRS slot 11: tank track rig buffer (TrackLinkMove in Common.hlsl)
 	void Handle_DebugKeys();			// debug view / bloom / tonemap / forward-deferred keys

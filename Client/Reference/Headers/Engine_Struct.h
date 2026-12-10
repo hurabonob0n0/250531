@@ -59,6 +59,17 @@ namespace Engine
 	static_assert(sizeof(ObjectData) == 112, "ObjectData 크기가 Common.hlsl 과 달라짐");
 	static_assert(sizeof(ObjectData) % 16 == 0, "ObjectData 는 16바이트 배수로");
 
+	/* GPU 주도 렌더링: 탱크 궤도 메시만 쓰는 추가 데이터 (64B). ObjectData.ExtraIndex 가 이 버퍼의 칸을 가리킨다.
+	   값의 뜻은 위 ObjectConstants 의 TrackSagA/B, TrackParam, TrackLink 와 같다. Shaders1/Common.hlsl 의 TrackDeform 과 순서·크기가 같아야 한다 */
+	struct ENGINE_DLL TrackDeformData
+	{
+		XMFLOAT4 SagA = XMFLOAT4{};		/* 0  */
+		XMFLOAT4 SagB = XMFLOAT4{};		/* 16 : w = on/off */
+		XMFLOAT4 Param = XMFLOAT4{};	/* 32 */
+		XMFLOAT4 Link = XMFLOAT4{};		/* 48 : w = on/off */
+	};
+	static_assert(sizeof(TrackDeformData) == 64, "TrackDeformData 크기가 Common.hlsl 과 달라짐");
+
 	/* GPU 주도 렌더링 2단계: ExecuteIndirect 인자 하나 (= 메시 하나를 N 개 인스턴스로 그리기). 56B
 	   커맨드 시그니처(CRenderer::Create_CommandSignatures)의 인자 순서와 똑같아야 한다. GPU 는 인자를 빈틈없이 이어서 읽는다.
 	   루트 상수(4B)를 맨 앞에 두면 C++ 은 VBV 안의 UINT64 때문에 4B 패딩을 넣어 어긋난다 → 8B 정렬인 VBV/IBV 를 앞에, DrawIndexed 는 반드시 마지막 */

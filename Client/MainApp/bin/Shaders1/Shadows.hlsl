@@ -42,13 +42,21 @@ VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID, uint instanceID : SV_Ins
     // The shadow has to follow the animated pose too (same skinning as Default.hlsl).
     float3 posL = mul(float4(vin.PosL, 1.0f), SkinMatrix(vin.BoneIndices, vin.BoneWeights)).xyz;
 #elif defined(OBJECT_BUFFER)
-    float3 posL = vin.PosL;     // 궤도 변형 없음 (b0 값이라)
+    float3 posL = vin.PosL;
+    if (obj.ExtraIndex != 0xFFFFFFFF)   // 탱크 궤도: Default.hlsl 과 같은 변형 (그림자가 궤도와 맞도록)
+    {
+        TrackDeform td = gTrackDeform[obj.ExtraIndex];
+        float3 unusedNormal = float3(0.f, 0.f, 0.f), unusedTangent = float3(0.f, 0.f, 0.f);
+        TrackLinkMove(vertexID, td, posL, unusedNormal, unusedTangent);
+        posL.z += TrackSag(posL, td);
+    }
 #else
     // Same link movement and bend as Default.hlsl, otherwise the track shadow would not match the track.
     float3 posL = vin.PosL;
     float3 unusedNormal = float3(0.f, 0.f, 0.f), unusedTangent = float3(0.f, 0.f, 0.f);
-    TrackLinkMove(vertexID, posL, unusedNormal, unusedTangent);
-    posL.z += TrackSag(posL);
+    TrackDeform td = TrackDeformFromCB();
+    TrackLinkMove(vertexID, td, posL, unusedNormal, unusedTangent);
+    posL.z += TrackSag(posL, td);
 #endif
 
     // Transform to world space.

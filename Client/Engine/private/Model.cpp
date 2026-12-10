@@ -4,6 +4,7 @@
 #include "Texture.h"
 #include "Animation.h"
 #include "ModelBaker.h"
+#include "Renderer.h"
 
 
 
@@ -137,6 +138,17 @@ void CModel::Update()
 /* 지금 그리는 정점들이 뼈의 상탤르 따라가야하기땜누에 .*/
 
 /* 정점들을 그린다. */
+void CModel::Submit_Mesh(CRenderer* pRenderer, _uint iMeshIndex)
+{
+	if (pRenderer == nullptr || iMeshIndex >= m_Meshes.size())
+		return;
+
+	ObjectData data{};
+	TrackDeformData track{};
+	const bool hasTrack = m_Meshes[iMeshIndex]->Make_ObjectData(data, track);
+	pRenderer->Submit_Instance(m_Meshes[iMeshIndex], data, hasTrack ? &track : nullptr);
+}
+
 HRESULT CModel::Render(_uint iMeshIndex)
 {
 	/* iMeshIndex에 해당하는 메시에 영향을 주는 뼈들을 모아서 셰이더로 전달한다. */
