@@ -8,19 +8,14 @@ END
 
 BEGIN(Client)
 
-/* 나무 150그루. GPU 주도 렌더링 1단계 (RG_INSTANCED):
-   예전에는 나무마다 CBBinding(b0) 하나 + Draw 1~2번 (그림자·메인 패스마다 반복)이었다.
-   지금은 LateTick 에서 나무 데이터를 FrameResource 의 오브젝트 버퍼(StructuredBuffer<ObjectData>)에 종류별로 이어 붙이고,
-   Render() 에서 종류(메시)마다 DrawIndexedInstanced 한 번. 셰이더는 gObjectData[gObjectBase + SV_InstanceID] 로 읽는다 */
+/* 나무 150그루. GPU 주도 렌더링
+   예전: 나무마다 CBBinding(b0) 하나 + Draw 1~2번 (그림자·메인 패스마다 반복)
+   1단계: 오브젝트 버퍼(StructuredBuffer<ObjectData>)에 종류별로 채우고 종류마다 DrawIndexedInstanced
+   2단계(지금): Draw 를 직접 안 부른다. LateTick 에서 나무마다 CRenderer::Submit_Instance(메시, 데이터) 만 하고,
+               렌더러가 모든 제출분을 메시별로 모아 ExecuteIndirect 한 번으로 그린다. 렌더 그룹에도 등록 안 함 */
 class CTree : public CRenderObject
 {
 	enum { TREE_TYPE_COUNT = 6 };
-
-	/* 종류 하나가 오브젝트 버퍼에서 차지하는 구간 (이번 프레임) */
-	struct DrawRange {
-		_uint First = 0;	// 이 나무의 첫 칸 = m_ObjectBase + First
-		_uint Count = 0;
-	};
 
 	struct TreeInfo {
 		TreeInfo();
@@ -68,7 +63,7 @@ private:
 private:
 	void Save_TreeInfos();
 	void Load_TreeInfos();
-	void Upload_ObjectData();	// LateTick: 이번 프레임 오브젝트 버퍼에 나무 데이터를 종류별로 채운다
+	void Submit_Instances();	// LateTick: 나무마다 CRenderer::Submit_Instance (종류 0, 1 은 메시 두 개)
 
 private:
 	vector< CMeshModel*> m_VIBuffers;
@@ -78,8 +73,6 @@ private:
 	vector<TreeInfo> m_TreeInfos;
 
 	_uint		m_MaterialIndex = 0;			// 나무 전부 "BarkMat" 하나 (예전에는 CBBinding 150개에 같은 값을 넣었다)
-	_int		m_ObjectBase = -1;				// 이번 프레임 오브젝트 버퍼 첫 칸. -1 = 못 받음 (안 그린다)
-	DrawRange	m_DrawRanges[TREE_TYPE_COUNT];
 
 	_uint		m_Test = 0;
 

@@ -106,6 +106,13 @@ HRESULT CMeshModel::Render(_uint iMeshIndex, _uint iInstanceNum)
 	return S_OK;
 }
 
+CVIBuffer* CMeshModel::Get_Mesh(_uint iMeshIndex) const
+{
+	if (iMeshIndex >= m_Meshes.size())
+		return nullptr;
+	return m_Meshes[iMeshIndex];
+}
+
 CMeshModel* CMeshModel::Create(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pContext, const string& strModelFilePath, _fmatrix PivotMatrix, _uint type)
 {
 	CMeshModel* pInstance = new CMeshModel(pDevice, pContext);

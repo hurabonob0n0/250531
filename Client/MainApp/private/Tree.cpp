@@ -20,7 +20,7 @@ HRESULT CTree::Initialize_Prototype()
 
 HRESULT CTree::Initialize(void* pArg)
 {
-	m_RG = CRenderer::RG_INSTANCED;	// 예전 RG_NONBLEND. 패스마다 (Shadow/GBuffer)InstancedPSO 로 그린다 (Renderer::Render_Instanced)
+	// 렌더 그룹 없음 (GPU 주도 렌더링 2단계): LateTick 에서 Submit_Instance 만 하고 렌더러가 ExecuteIndirect 로 그린다
 
 	__super::Initialize(pArg);
 
@@ -98,9 +98,7 @@ void CTree::Tick(float fTimeDelta)
 
 void CTree::LateTick(float fTimeDelta)
 {
-	__super::LateTick(fTimeDelta);
-
-	m_ObjectBase = -1;	// 이번 프레임 칸을 아직 못 받음 → Upload_ObjectData 전에 return 하면 Render 가 안 그린다
+	// __super::LateTick 을 부르지 않는다: 그건 렌더 그룹 등록만 하는데, 나무는 Submit_Instance 로 그린다 (GPU 주도 렌더링 2단계)
 
 	if (m_TreeInfos.size() == 0)
 		return;
@@ -121,35 +119,14 @@ void CTree::LateTick(float fTimeDelta)
 			}),
 		m_TreeInfos.end());
 
-	// 쓰러지는 나무(ColTime)와 지워진 나무까지 반영한 뒤 한 번만 올린다.
-	// Render() 는 그림자 패스와 메인 패스에서 두 번 불리므로 거기서 올리면 같은 데이터를 두 번 쓰게 된다.
-	// LateTick 은 BeginFrame(펜스 대기) 뒤라 이번 프레임 FrameResource 를 GPU 가 더 이상 읽지 않는다
-	Upload_ObjectData();
+	// 쓰러지는 나무(ColTime)와 지워진 나무까지 반영한 뒤 제출한다.
+	// LateTick 은 BeginFrame(펜스 대기) 뒤, 렌더러는 Render() 시작에서 제출분을 이번 프레임 버퍼에 쓴다
+	Submit_Instances();
 }
 
-void CTree::Upload_ObjectData()
+void CTree::Submit_Instances()
 {
-	// 1) 종류별 개수 → 구간 시작 (같은 메시끼리 붙어 있어야 DrawIndexedInstanced 한 번으로 그릴 수 있다)
-	_uint counts[TREE_TYPE_COUNT] = {};
-	for (auto& TI : m_TreeInfos)
-		++counts[TI.TreeType];
-
-	_uint total = 0;
-	for (int t = 0; t < TREE_TYPE_COUNT; ++t)
-	{
-		m_DrawRanges[t].First = total;
-		m_DrawRanges[t].Count = counts[t];
-		total += counts[t];
-	}
-
-	// 2) 이번 프레임 오브젝트 버퍼에서 total 칸 받기 (SignalAndAdvance 가 프레임마다 0 으로 되돌린다)
-	CFrameResource* pFrameResource = m_GameInstance->Get_Current_FrameResource();
-	m_ObjectBase = pFrameResource->Alloc_Objects(total);
-	if (m_ObjectBase < 0)
-		return;	// MAX_OBJECT_DATA 초과: 이번 프레임은 안 그린다
-
-	// 3) 나무마다 자기 종류 구간의 다음 칸에 쓴다
-	_uint cursor[TREE_TYPE_COUNT] = {};
+	// 순서·묶기는 렌더러가 한다 (메시별 정렬 → 메시 하나당 간접 인자 하나)
 	for (auto& TI : m_TreeInfos)
 	{
 		Make_TransformMatrix(TI);
@@ -159,30 +136,16 @@ void CTree::Upload_ObjectData()
 		data.MaterialIndex = m_MaterialIndex;
 		// UVScaleOffset 기본값 (1,1,0,0) = 예전 m_TexCoordTransformCom(단위 행렬)과 같다
 
-		const _uint slot = m_ObjectBase + m_DrawRanges[TI.TreeType].First + cursor[TI.TreeType]++;
-		pFrameResource->m_ObjectBuffer->CopyData(slot, data);
+		// 메시 인덱스는 예전과 같다: 종류 0, 1 은 메시 1 과 3, 나머지는 메시 1
+		m_RendererCom->Submit_Instance(m_VIBuffers[TI.TreeType]->Get_Mesh(1), data);
+		if (TI.TreeType == 0 || TI.TreeType == 1)
+			m_RendererCom->Submit_Instance(m_VIBuffers[TI.TreeType]->Get_Mesh(3), data);
 	}
 }
 
 void CTree::Render()
 {
-	if (m_ObjectBase < 0)
-		return;
-
-	for (int t = 0; t < TREE_TYPE_COUNT; ++t)
-	{
-		const DrawRange& range = m_DrawRanges[t];
-		if (range.Count == 0)
-			continue;
-
-		// slot 13 (b4) gObjectBase = 이 종류의 첫 칸. 셰이더가 gObjectData[gObjectBase + SV_InstanceID] 로 읽는다
-		m_GameInstance->Get_CommandList()->SetGraphicsRoot32BitConstant(13, m_ObjectBase + range.First, 0);
-
-		// 메시 인덱스는 예전과 같다: 종류 0, 1 은 메시 1 과 3, 나머지는 메시 1
-		m_VIBuffers[t]->Render(1, range.Count);
-		if (t == 0 || t == 1)
-			m_VIBuffers[t]->Render(3, range.Count);
-	}
+	// 아무것도 안 한다: 렌더 그룹에 등록하지 않아 불리지 않는다 (Submit_Instances 참고)
 }
 
 void CTree::Set_Col_Tree(int index, _float2 ColPos)
@@ -247,7 +210,7 @@ void CTree::Load_TreeInfos()
 		ti.fScale = SI.Scale;
 
 		if (ti.TreeType >= TREE_TYPE_COUNT)
-			ti.TreeType = 0;	// 파일이 깨졌을 때 m_DrawRanges / m_VIBuffers 밖을 읽지 않게
+			ti.TreeType = 0;	// 파일이 깨졌을 때 m_VIBuffers 밖을 읽지 않게
 
 		m_TreeInfos.push_back(ti);
 	}

@@ -27,7 +27,11 @@ public:
     void Set_ObjectConstantBufferIndex(_uint& CBIndex);
     void Reset_ObjectCBIndex() { UsedObjectCBIndex = 0; UsedBonePaletteCount = 0; }
     _int Alloc_Objects(_uint count);
-    void Reset_ObjectBufferIndex() { UsedObjectBufferIndex = 0; }
+    void Reset_ObjectBufferIndex() { UsedObjectBufferIndex = 0; UsedIndirectArgCount = 0; }
+
+    // GPU-driven step 2: ExecuteIndirect argument slots for this frame (CPU fills them for now).
+    // Returns the first slot, or -1 when MAX_INDIRECT_DRAWS is used up.
+    _int Alloc_IndirectArgs(_uint count);
 
     // Skinning (week 3): bone palettes of all characters this frame, packed back to back.
     // Returns the first element index, or -1 when MAX_SKIN_MATRICES is used up.
@@ -46,10 +50,12 @@ public:
     CUploadBuffer<Light>* m_PointLightBuffer = nullptr;    // dynamic point lights for the deferred lighting pass (MAX_POINT_LIGHTS)
     CUploadBuffer<_float4x4>* m_BonePaletteBuffer = nullptr; // StructuredBuffer<float4x4> gBonePalette (t3, space1), MAX_SKIN_MATRICES
     CUploadBuffer<ObjectData>* m_ObjectBuffer = nullptr;
+    CUploadBuffer<IndirectDrawArgs>* m_IndirectArgBuffer = nullptr; // ExecuteIndirect arguments (upload heap = GENERIC_READ, readable as INDIRECT_ARGUMENT)
 
 public:
     _uint UsedObjectCBIndex = 0;
     _uint UsedObjectBufferIndex = 0;
+    _uint UsedIndirectArgCount = 0;
     _uint UsedBonePaletteCount = 0;
 
 public:

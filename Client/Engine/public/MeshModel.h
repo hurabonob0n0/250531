@@ -26,7 +26,8 @@ public:
 	virtual HRESULT Initialize_Prototype(const string& strModelFilePath, _fmatrix PivotMatrix = XMMatrixIdentity(), _uint type = 0);
 	virtual HRESULT Initialize(void* pArg);
 	void Update();
-	HRESULT Render(_uint iMeshIndex, _uint iInstanceNum = 1);	// iInstanceNum > 1: 오브젝트 버퍼 인스턴싱 (CTree, RG_INSTANCED)
+	HRESULT Render(_uint iMeshIndex, _uint iInstanceNum = 1);	// iInstanceNum > 1: 인스턴싱 (오브젝트 버퍼)
+	class CVIBuffer* Get_Mesh(_uint iMeshIndex) const;			// GPU 주도 렌더링 2단계: CRenderer::Submit_Instance 에 넘길 메시
 
 private:
 	_uint						m_iNumMeshes = { 0 };

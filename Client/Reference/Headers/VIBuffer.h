@@ -20,6 +20,7 @@ public:
 	D3D12_VERTEX_BUFFER_VIEW	VertexBufferView()const;
 	D3D12_INDEX_BUFFER_VIEW		IndexBufferView()const;
 	D3D12_PRIMITIVE_TOPOLOGY	PrimitiveType()const;
+	UINT32						Get_IndexNum() const { return m_IndexNum; }	// GPU-driven step 2: DrawIndexed argument (whole index buffer)
 
 protected:
 	void DisposeUploaders();

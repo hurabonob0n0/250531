@@ -21,6 +21,8 @@ void CFrameResource::Initialize(ID3D12Device* device)
     // StructuredBuffer of bone matrices (no 256-byte alignment, stride 64)
     m_BonePaletteBuffer = CUploadBuffer<_float4x4>::Create(device, MAX_SKIN_MATRICES, false);
     m_ObjectBuffer = CUploadBuffer<ObjectData>::Create(device, MAX_OBJECT_DATA, false);
+    // ExecuteIndirect arguments (stride 56, no 256-byte alignment)
+    m_IndirectArgBuffer = CUploadBuffer<IndirectDrawArgs>::Create(device, MAX_INDIRECT_DRAWS, false);
 }
 
 void CFrameResource::Set_PassConstants(_uint index)
@@ -55,6 +57,15 @@ _int CFrameResource::Alloc_Objects(_uint count)
     return first;
 }
 
+_int CFrameResource::Alloc_IndirectArgs(_uint count)
+{
+    if (UsedIndirectArgCount + count > MAX_INDIRECT_DRAWS)
+        return -1;
+
+    const _int first = static_cast<_int>(UsedIndirectArgCount);
+    UsedIndirectArgCount += count;
+    return first;
+}
 
 
 CFrameResource* CFrameResource::Create(ID3D12Device* device)
@@ -74,6 +85,7 @@ void CFrameResource::Free()
     Safe_Release(m_PointLightBuffer);
     Safe_Release(m_BonePaletteBuffer);
     Safe_Release(m_ObjectBuffer);
+    Safe_Release(m_IndirectArgBuffer);
 }
 
 

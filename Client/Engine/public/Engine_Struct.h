@@ -59,6 +59,19 @@ namespace Engine
 	static_assert(sizeof(ObjectData) == 112, "ObjectData 크기가 Common.hlsl 과 달라짐");
 	static_assert(sizeof(ObjectData) % 16 == 0, "ObjectData 는 16바이트 배수로");
 
+	/* GPU 주도 렌더링 2단계: ExecuteIndirect 인자 하나 (= 메시 하나를 N 개 인스턴스로 그리기). 56B
+	   커맨드 시그니처(CRenderer::Create_CommandSignatures)의 인자 순서와 똑같아야 한다. GPU 는 인자를 빈틈없이 이어서 읽는다.
+	   루트 상수(4B)를 맨 앞에 두면 C++ 은 VBV 안의 UINT64 때문에 4B 패딩을 넣어 어긋난다 → 8B 정렬인 VBV/IBV 를 앞에, DrawIndexed 는 반드시 마지막 */
+	struct ENGINE_DLL IndirectDrawArgs
+	{
+		D3D12_VERTEX_BUFFER_VIEW		VBV;			/* 0  : 슬롯 0 정점 버퍼 */
+		D3D12_INDEX_BUFFER_VIEW			IBV;			/* 16 */
+		UINT							ObjectBase;		/* 32 : DefaultRS slot 13 (b4) gObjectBase */
+		D3D12_DRAW_INDEXED_ARGUMENTS	Draw;			/* 36 : IndexCountPerInstance, InstanceCount, StartIndex, BaseVertex, StartInstance */
+	};
+	static_assert(sizeof(IndirectDrawArgs) == 56, "IndirectDrawArgs 크기가 커맨드 시그니처와 달라짐");
+	static_assert(offsetof(IndirectDrawArgs, ObjectBase) == 32 && offsetof(IndirectDrawArgs, Draw) == 36, "IndirectDrawArgs 에 패딩이 생김");
+
 	struct ENGINE_DLL Light
 	{
 		DirectX::XMFLOAT3 Strength = { 0.5f, 0.5f, 0.5f };

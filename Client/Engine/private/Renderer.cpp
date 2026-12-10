@@ -2,6 +2,7 @@
 #include "RenderObject.h"
 #include "GameInstance.h"
 #include "FrameResourceMgr.h"
+#include "VIBuffer.h"
 
 static int DebugMode = 0;
 
@@ -110,10 +111,9 @@ void CRenderer::ResetRenderObjects()
     }
     m_vRenderObjects[RG_SKINNED].clear();
 
-    for (auto& pRenderObject : m_vRenderObjects[RG_INSTANCED]) {
-        Safe_Release(pRenderObject);
-    }
-    m_vRenderObjects[RG_INSTANCED].clear();
+    m_SubmittedInstances.clear();
+    m_IndirectArgFirst = -1;
+    m_IndirectArgCount = 0;
 }
 
 void CRenderer::ChangePSO(const string& PSOName)
@@ -133,7 +133,114 @@ HRESULT CRenderer::Initialize_Prototype()
 {
     __super::Initialize_Prototype();
     Resize_RenderGroups();
+    m_SubmittedInstances.reserve(MAX_OBJECT_DATA);
+    if (FAILED(Create_CommandSignatures()))
+        return E_FAIL;
     return S_OK;
+}
+
+// GPU 주도 렌더링 2단계: ExecuteIndirect 가 인자 하나(IndirectDrawArgs, 56B)마다 할 일
+//   VBV 슬롯 0 바꾸기 → IBV 바꾸기 → 루트 상수 slot 13 (gObjectBase) 바꾸기 → DrawIndexedInstanced
+// 루트 인자를 바꾸는 시그니처라서 만들 때 그 루트 시그니처(DefaultRS)를 같이 넘겨야 한다.
+// 순서는 IndirectDrawArgs 멤버 순서와 같아야 하고 Draw 는 반드시 마지막
+HRESULT CRenderer::Create_CommandSignatures()
+{
+    D3D12_INDIRECT_ARGUMENT_DESC args[4] = {};
+
+    args[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW;
+    args[0].VertexBuffer.Slot = 0;
+
+    args[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW;
+
+    args[2].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+    args[2].Constant.RootParameterIndex = 13;          // DefaultRS slot 13 = b4 gObjectBase
+    args[2].Constant.DestOffsetIn32BitValues = 0;
+    args[2].Constant.Num32BitValuesToSet = 1;
+
+    args[3].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+
+    D3D12_COMMAND_SIGNATURE_DESC desc = {};
+    desc.ByteStride = sizeof(IndirectDrawArgs);
+    desc.NumArgumentDescs = _countof(args);
+    desc.pArgumentDescs = args;
+    desc.NodeMask = 0;
+
+    if (FAILED(m_Device->CreateCommandSignature(&desc, m_GameInstance->GetRootSignature("DefaultRS"), IID_PPV_ARGS(&m_InstancedCmdSignature))))
+    {
+        MSG_BOX("Failed to Create : InstancedCmdSignature");
+        return E_FAIL;
+    }
+    return S_OK;
+}
+
+void CRenderer::Submit_Instance(CVIBuffer* pMesh, const ObjectData& data)
+{
+    if (pMesh == nullptr)
+        return;
+    m_SubmittedInstances.push_back({ pMesh, data });
+}
+
+// Render() 시작에서 한 번. 제출된 인스턴스를 메시별로 모아
+//   오브젝트 버퍼: [메시 A 인스턴스들][메시 B 인스턴스들]...  (메시마다 연속 구간)
+//   인자 버퍼    : 메시 하나당 IndirectDrawArgs 하나 (ObjectBase = 구간 시작, InstanceCount = 구간 길이)
+// 3단계에서는 이 일(특히 InstanceCount 를 보이는 것만으로 줄이기)을 Compute Shader 가 한다
+void CRenderer::Build_IndirectDraws()
+{
+    m_IndirectArgFirst = -1;
+    m_IndirectArgCount = 0;
+
+    if (m_SubmittedInstances.empty())
+        return;
+
+    // 같은 메시끼리 붙이기. 메시 안의 순서는 상관없다
+    std::sort(m_SubmittedInstances.begin(), m_SubmittedInstances.end(),
+        [](const SubmittedInstance& a, const SubmittedInstance& b) { return a.pMesh < b.pMesh; });
+
+    _uint meshCount = 1;
+    for (size_t i = 1; i < m_SubmittedInstances.size(); ++i)
+        if (m_SubmittedInstances[i].pMesh != m_SubmittedInstances[i - 1].pMesh)
+            ++meshCount;
+
+    CFrameResource* pFrameResource = m_GameInstance->Get_Current_FrameResource();
+    const _int objectBase = pFrameResource->Alloc_Objects(static_cast<_uint>(m_SubmittedInstances.size()));
+    const _int argFirst = pFrameResource->Alloc_IndirectArgs(meshCount);
+    if (objectBase < 0 || argFirst < 0)
+    {
+        OutputDebugStringW(L"[Renderer] MAX_OBJECT_DATA or MAX_INDIRECT_DRAWS exceeded, instanced objects skipped this frame\n");
+        m_SubmittedInstances.clear();
+        return;
+    }
+
+    _uint argIndex = 0;
+    size_t runStart = 0;
+    for (size_t i = 0; i < m_SubmittedInstances.size(); ++i)
+    {
+        pFrameResource->m_ObjectBuffer->CopyData(objectBase + static_cast<int>(i), m_SubmittedInstances[i].Data);
+
+        const bool runEnds = (i + 1 == m_SubmittedInstances.size()) || (m_SubmittedInstances[i + 1].pMesh != m_SubmittedInstances[i].pMesh);
+        if (!runEnds)
+            continue;
+
+        CVIBuffer* pMesh = m_SubmittedInstances[i].pMesh;
+
+        IndirectDrawArgs arg{};
+        arg.VBV = pMesh->VertexBufferView();
+        arg.IBV = pMesh->IndexBufferView();
+        arg.ObjectBase = static_cast<UINT>(objectBase + runStart);
+        arg.Draw.IndexCountPerInstance = pMesh->Get_IndexNum();
+        arg.Draw.InstanceCount = static_cast<UINT>(i + 1 - runStart);
+        arg.Draw.StartIndexLocation = 0;
+        arg.Draw.BaseVertexLocation = 0;
+        arg.Draw.StartInstanceLocation = 0;     // SV_InstanceID 는 이 값과 상관없이 0 부터라 ObjectBase 로 넘긴다
+        pFrameResource->m_IndirectArgBuffer->CopyData(argFirst + static_cast<int>(argIndex), arg);
+
+        ++argIndex;
+        runStart = i + 1;
+    }
+
+    m_IndirectArgFirst = argFirst;
+    m_IndirectArgCount = meshCount;
+    m_SubmittedInstances.clear();
 }
 
 HRESULT CRenderer::Initialize(void* pArg)
@@ -145,6 +252,8 @@ HRESULT CRenderer::Initialize(void* pArg)
 
 void CRenderer::Render()
 {
+    Build_IndirectDraws();      // 오브젝트들이 LateTick 에서 제출한 인스턴스 → 오브젝트 버퍼 + 간접 인자 버퍼 (그림자/메인 패스가 같이 쓴다)
+
 #pragma region ShadowPass
     m_GameInstance->Reset_CommandList_and_Allocator(m_GameInstance->GetPSO("ShadowPSO"));
     BeginGpuEvent(m_CommandList, L"Shadow");
@@ -766,21 +875,25 @@ void CRenderer::Render_Skinned()
         m_vRenderObjects[RG_SKINNED].clear();
 }
 
-// 오브젝트 버퍼 인스턴싱 (GPU 주도 렌더링 1단계). Render_Skinned 와 같은 규칙:
-// 그림자 패스(PassNum 2)와 메인 패스(PassNum 1)에서 두 번 그리고, 메인 패스에서 목록을 비운다
+// GPU 주도 렌더링 2단계: 제출된 인스턴스 전부 = ExecuteIndirect 한 번 (메시 종류 수만큼의 Draw 를 GPU 가 인자 버퍼에서 읽어 실행)
+// 그림자 패스와 메인 패스에서 같은 인자를 두 번 쓴다 (Build_IndirectDraws 는 프레임당 한 번)
 // PSO 는 부르는 쪽이 패스에 맞게 건다 (ShadowInstancedPSO / InstancedPSO / GBufferInstancedPSO)
 void CRenderer::Render_Instanced()
 {
-    for (auto& pGameObject : m_vRenderObjects[RG_INSTANCED])
-    {
-        pGameObject->Render();
-        if (PassNum == 1)
-            Safe_Release(pGameObject);
-    }
-    if (PassNum == 1)
-        m_vRenderObjects[RG_INSTANCED].clear();
+    if (m_IndirectArgFirst < 0 || m_IndirectArgCount == 0)
+        return;
 
-    m_CommandList->SetGraphicsRoot32BitConstant(13, 0, 0);   // 오브젝트가 바꿔 둔 첫 칸을 되돌린다
+    // 토폴로지는 시그니처로 바꿀 수 없어서 직접 건다 (VBV / IBV 는 인자마다 시그니처가 건다)
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+    ID3D12Resource* pArgBuffer = m_GameInstance->Get_Current_FrameResource()->m_IndirectArgBuffer->Resource();
+    m_CommandList->ExecuteIndirect(m_InstancedCmdSignature, m_IndirectArgCount,
+        pArgBuffer, static_cast<UINT64>(m_IndirectArgFirst) * sizeof(IndirectDrawArgs),
+        nullptr, 0);     // 개수 버퍼 없음: 항상 m_IndirectArgCount 개 (3단계에서 GPU 가 센 개수로 바꿀 수 있는 자리)
+
+    // ExecuteIndirect 가 바꾼 바인딩(VB 슬롯 0, IB, 루트 slot 13)은 호출 뒤 정의되지 않은 상태가 된다.
+    // VB/IB 는 다음 오브젝트가 Render 에서 다시 걸고, slot 13 은 여기서 0 으로 되돌린다
+    m_CommandList->SetGraphicsRoot32BitConstant(13, 0, 0);
 }
 
 void CRenderer::Render_Blend()
@@ -839,5 +952,6 @@ CComponent* CRenderer::Clone(void* pArg)
 void CRenderer::Free()
 {
     ResetRenderObjects();
+    Safe_Release(m_InstancedCmdSignature);
     __super::Free();
 }

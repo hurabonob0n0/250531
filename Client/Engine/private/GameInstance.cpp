@@ -318,7 +318,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 			Create_PSO());
 	}
 
-	// 오브젝트 버퍼 인스턴싱 PSO 3개 (GPU 주도 렌더링 1단계, RG_INSTANCED). VS 만 OBJECT_BUFFER 버전이고 나머지는 짝 PSO 와 같다
+	// 오브젝트 버퍼 인스턴싱 PSO 3개 (GPU 주도 렌더링, CRenderer::Render_Instanced 의 ExecuteIndirect). VS 만 OBJECT_BUFFER 버전이고 나머지는 짝 PSO 와 같다
 	//   InstancedPSO        : Forward 경로 (DefaultPSO 짝)
 	//   GBufferInstancedPSO : Deferred 기하 패스 (GBufferPSO 짝)
 	//   ShadowInstancedPSO  : 그림자 패스 (ShadowPSO 짝)

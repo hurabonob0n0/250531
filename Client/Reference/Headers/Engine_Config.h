@@ -153,3 +153,5 @@
 #define MAX_SKIN_MATRICES       8192
 
 #define MAX_OBJECT_DATA 4096
+// GPU 주도 렌더링 2단계: 한 프레임 ExecuteIndirect 인자 수 (= 그리는 메시 종류 수 합계, IndirectDrawArgs 56B)
+#define MAX_INDIRECT_DRAWS      1024
