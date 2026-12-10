@@ -205,6 +205,13 @@ HRESULT CSkinnedModel::Render(_uint iMeshIndex)
 	return m_Meshes[iMeshIndex]->Render();
 }
 
+CVIBuffer* CSkinnedModel::Get_Mesh(_uint iMeshIndex) const
+{
+	if (iMeshIndex >= m_Meshes.size())
+		return nullptr;
+	return m_Meshes[iMeshIndex];
+}
+
 CSkinnedModel* CSkinnedModel::Create(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pCommandList, const string& strSkmPath)
 {
 	CSkinnedModel* pInstance = new CSkinnedModel(pDevice, pCommandList);

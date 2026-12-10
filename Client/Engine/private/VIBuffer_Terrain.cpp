@@ -3,6 +3,7 @@
 #include "stb_image.h"
 
 #include "GameInstance.h"
+#include "Renderer.h"
 #include <float.h>
 
 namespace
@@ -527,6 +528,97 @@ HRESULT CVIBuffer_Terrain::Render(int instanceNum)
     }
 
     return S_OK;
+}
+
+void CVIBuffer_Terrain::Submit_Draws(CRenderer* pRenderer, const ObjectData& data)
+{
+    if (m_Chunks.empty() || pRenderer == nullptr)
+        return;
+
+    CGameInstance* pGameInstance = CGameInstance::Get_Instance();
+    const XMFLOAT3 vEye = pGameInstance->Get_CameraEye();
+
+    m_ChunkLODs.resize(m_Chunks.size());
+    for (size_t i = 0; i < m_Chunks.size(); ++i)
+        m_ChunkLODs[i] = Pick_LOD(m_Chunks[i], vEye);
+
+    /* 청크마다 어느 패스에서 보이는지. 카메라가 아직 없으면 컬링 없이 둘 다 */
+    vector<_uint> PassMasks(m_Chunks.size(), 0);
+    const bool isCameraValid = pGameInstance->Is_CameraValid();
+
+    if (isCameraValid)
+        Extract_FrustumPlanes(pGameInstance->Get_CameraViewProj());
+    else
+        m_isCullingValid = false;
+    for (size_t i = 0; i < m_Chunks.size(); ++i)
+        if (Is_Chunk_Visible(m_Chunks[i]))
+            PassMasks[i] |= CRenderer::PASS_MAIN;
+
+    if (isCameraValid)
+        Extract_FrustumPlanes(pGameInstance->Get_ShadowViewProj());
+    else
+        m_isCullingValid = false;
+    for (size_t i = 0; i < m_Chunks.size(); ++i)
+        if (Is_Chunk_Visible(m_Chunks[i]))
+            PassMasks[i] |= CRenderer::PASS_SHADOW;
+
+    m_DrawnChunks = 0;
+    m_DrawnTriangles = 0;
+
+    CRenderer::SUBMIT_DESC desc{};
+    desc.Pipeline = CRenderer::IP_DEFAULT;
+
+    const int iChunksPerSide = int(m_ChunksPerSide);
+
+    for (int cz = 0; cz < iChunksPerSide; ++cz)
+    {
+        for (int cx = 0; cx < iChunksPerSide; ++cx)
+        {
+            const int iChunk = cz * iChunksPerSide + cx;
+            if (PassMasks[iChunk] == 0)
+                continue;
+
+            const TERRAINCHUNK& Chunk = m_Chunks[iChunk];
+            const _uint iLOD = m_ChunkLODs[iChunk];
+
+            desc.PassMask = PassMasks[iChunk];
+            desc.BaseVertex = INT(Chunk.BaseVertex);
+            desc.StartIndex = m_LODGridStart[iLOD];
+            desc.IndexCount = m_LODGridCount[iLOD];
+            pRenderer->Submit_Draw(this, data, desc);
+
+            if (PassMasks[iChunk] & CRenderer::PASS_MAIN)
+            {
+                ++m_DrawnChunks;
+                m_DrawnTriangles += m_LODGridCount[iLOD] / 3;
+            }
+
+            /* 치마: Render() 와 같이 이웃과 LOD 가 다른 변에만 */
+            const int iNeighbours[4][2] = { { cx, cz - 1 }, { cx, cz + 1 }, { cx - 1, cz }, { cx + 1, cz } };
+
+            for (int iEdge = 0; iEdge < 4; ++iEdge)
+            {
+                const int nx = iNeighbours[iEdge][0];
+                const int nz = iNeighbours[iEdge][1];
+
+                if (nx < 0 || nz < 0 || nx >= iChunksPerSide || nz >= iChunksPerSide)
+                    continue;
+
+                if (iLOD == m_ChunkLODs[nz * iChunksPerSide + nx])
+                    continue;
+
+                if (m_LODSkirtCount[iLOD][iEdge] == 0)     // Submit_Draw 는 0 을 '버퍼 전체' 로 읽는다
+                    continue;
+
+                desc.StartIndex = m_LODSkirtStart[iLOD][iEdge];
+                desc.IndexCount = m_LODSkirtCount[iLOD][iEdge];
+                pRenderer->Submit_Draw(this, data, desc);
+
+                if (PassMasks[iChunk] & CRenderer::PASS_MAIN)
+                    m_DrawnTriangles += m_LODSkirtCount[iLOD][iEdge] / 3;
+            }
+        }
+    }
 }
 
 CVIBuffer_Terrain* CVIBuffer_Terrain::Create(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pCommandList, const char* pHeightFilePath)

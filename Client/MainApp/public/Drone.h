@@ -59,6 +59,7 @@ private:
 private:
 	CMeshModel* m_VIBuffer;
 	CBBinding* m_CBBindingCom;
+	_uint m_MaterialIndex = 0;		// GPU 주도 렌더링: ObjectData.MaterialIndex
 	float m_fMaxSpeed = 25.f;
 	float m_fRightAxisSpeed = 0.f;
 	float m_fLookAxisSpeed = 0.f;

@@ -111,9 +111,15 @@ void CRenderer::ResetRenderObjects()
     }
     m_vRenderObjects[RG_SKINNED].clear();
 
+    for (auto& pRenderObject : m_vRenderObjects[RG_SUBMIT]) {
+        Safe_Release(pRenderObject);
+    }
+    m_vRenderObjects[RG_SUBMIT].clear();
+
     m_SubmittedInstances.clear();
-    m_IndirectArgFirst = -1;
-    m_IndirectArgCount = 0;
+    for (auto& passRanges : m_ArgRanges)
+        for (auto& range : passRanges)
+            range = ARG_RANGE{};
 }
 
 void CRenderer::ChangePSO(const string& PSOName)
@@ -175,59 +181,82 @@ HRESULT CRenderer::Create_CommandSignatures()
 
 void CRenderer::Submit_Instance(CVIBuffer* pMesh, const ObjectData& data, const TrackDeformData* pTrack)
 {
-    if (pMesh == nullptr)
+    SUBMIT_DESC desc{};
+    desc.pTrack = pTrack;
+    Submit_Draw(pMesh, data, desc);
+}
+
+void CRenderer::Submit_Draw(CVIBuffer* pMesh, const ObjectData& data, const SUBMIT_DESC& desc)
+{
+    if (pMesh == nullptr || desc.Pipeline >= IP_END || (desc.PassMask & PASS_ALL) == 0)
         return;
 
     SubmittedInstance inst{};
-    inst.Key = pMesh->VertexBufferView().BufferLocation;
+    inst.Pipeline = desc.Pipeline;
+    inst.VBKey = pMesh->VertexBufferView().BufferLocation;
+    inst.IBKey = pMesh->IndexBufferView().BufferLocation;
+    inst.IndexCount = (desc.IndexCount > 0) ? desc.IndexCount : pMesh->Get_IndexNum();
+    inst.StartIndex = desc.StartIndex;
+    inst.BaseVertex = desc.BaseVertex;
+    inst.PassMask = desc.PassMask & PASS_ALL;
     inst.pMesh = pMesh;
     inst.Data = data;
-    inst.HasTrack = (pTrack != nullptr);
-    if (pTrack)
-        inst.Track = *pTrack;
+    inst.HasTrack = (desc.pTrack != nullptr);
+    if (desc.pTrack)
+        inst.Track = *desc.pTrack;
     m_SubmittedInstances.push_back(inst);
 }
 
-// Render() 시작에서 한 번. 제출된 인스턴스를 메시별로 모아
-//   오브젝트 버퍼: [메시 A 인스턴스들][메시 B 인스턴스들]...  (메시마다 연속 구간)
-//   인자 버퍼    : 메시 하나당 IndirectDrawArgs 하나 (ObjectBase = 구간 시작, InstanceCount = 구간 길이)
+// Render() 시작에서 한 번. 제출된 인스턴스를 (종류, 메시, 구간) 별로 모아
+//   오브젝트 버퍼: [A 인스턴스들][B 인스턴스들]...  (같은 그리기끼리 연속 구간)
+//   인자 버퍼    : (패스, 종류) 마다 구간 하나. 그 안에 그리기 하나당 IndirectDrawArgs 하나
+//                 (ObjectBase = 이 패스에서 그릴 인스턴스의 첫 칸, InstanceCount = 개수)
 // 3단계에서는 이 일(특히 InstanceCount 를 보이는 것만으로 줄이기)을 Compute Shader 가 한다
 void CRenderer::Build_IndirectDraws()
 {
-    m_IndirectArgFirst = -1;
-    m_IndirectArgCount = 0;
+    for (auto& passRanges : m_ArgRanges)
+        for (auto& range : passRanges)
+            range = ARG_RANGE{};
 
     if (m_SubmittedInstances.empty())
         return;
 
-    // 같은 메시(= 같은 정점 버퍼)끼리 붙이기. 메시 안의 순서는 상관없다
+    // 패스 마스크 정렬 순서 = MAIN만(2) → 둘 다(3) → SHADOW만(1).
+    // 이렇게 놓으면 같은 그리기 안에서 메인 패스 것(2,3)도, 그림자 패스 것(3,1)도 각각 연속 구간이 된다
+    // → 패스마다 ObjectBase + SV_InstanceID 로 읽을 수 있다 (오브젝트 데이터는 한 번만 쓴다)
+    auto maskRank = [](_uint mask) { return mask == PASS_MAIN ? 0u : (mask == PASS_ALL ? 1u : 2u); };
+    auto sameDraw = [](const SubmittedInstance& a, const SubmittedInstance& b) {
+        return a.Pipeline == b.Pipeline && a.VBKey == b.VBKey && a.IBKey == b.IBKey
+            && a.StartIndex == b.StartIndex && a.IndexCount == b.IndexCount && a.BaseVertex == b.BaseVertex;
+    };
     std::sort(m_SubmittedInstances.begin(), m_SubmittedInstances.end(),
-        [](const SubmittedInstance& a, const SubmittedInstance& b) { return a.Key < b.Key; });
+        [&](const SubmittedInstance& a, const SubmittedInstance& b) {
+            if (a.Pipeline != b.Pipeline)     return a.Pipeline < b.Pipeline;
+            if (a.VBKey != b.VBKey)           return a.VBKey < b.VBKey;
+            if (a.IBKey != b.IBKey)           return a.IBKey < b.IBKey;
+            if (a.StartIndex != b.StartIndex) return a.StartIndex < b.StartIndex;
+            if (a.IndexCount != b.IndexCount) return a.IndexCount < b.IndexCount;
+            if (a.BaseVertex != b.BaseVertex) return a.BaseVertex < b.BaseVertex;
+            return maskRank(a.PassMask) < maskRank(b.PassMask);
+        });
 
-    _uint meshCount = 1;
     _uint trackCount = 0;
-    for (size_t i = 0; i < m_SubmittedInstances.size(); ++i)
-    {
-        if (i > 0 && m_SubmittedInstances[i].Key != m_SubmittedInstances[i - 1].Key)
-            ++meshCount;
-        if (m_SubmittedInstances[i].HasTrack)
+    for (const auto& inst : m_SubmittedInstances)
+        if (inst.HasTrack)
             ++trackCount;
-    }
 
     CFrameResource* pFrameResource = m_GameInstance->Get_Current_FrameResource();
     const _int objectBase = pFrameResource->Alloc_Objects(static_cast<_uint>(m_SubmittedInstances.size()));
-    const _int argFirst = pFrameResource->Alloc_IndirectArgs(meshCount);
     const _int trackFirst = (trackCount > 0) ? pFrameResource->Alloc_TrackDeforms(trackCount) : 0;
-    if (objectBase < 0 || argFirst < 0 || trackFirst < 0)
+    if (objectBase < 0 || trackFirst < 0)
     {
-        OutputDebugStringW(L"[Renderer] MAX_OBJECT_DATA / MAX_INDIRECT_DRAWS / MAX_TRACK_DEFORMS exceeded, instanced objects skipped this frame\n");
+        OutputDebugStringW(L"[Renderer] MAX_OBJECT_DATA / MAX_TRACK_DEFORMS exceeded, instanced objects skipped this frame\n");
         m_SubmittedInstances.clear();
         return;
     }
 
-    _uint argIndex = 0;
+    // (1) 오브젝트 데이터: 정렬된 순서 그대로 한 번만 쓴다
     _uint trackIndex = 0;
-    size_t runStart = 0;
     for (size_t i = 0; i < m_SubmittedInstances.size(); ++i)
     {
         SubmittedInstance& inst = m_SubmittedInstances[i];
@@ -240,30 +269,75 @@ void CRenderer::Build_IndirectDraws()
             inst.Data.ExtraIndex = static_cast<UINT>(slot);
         }
         pFrameResource->m_ObjectBuffer->CopyData(objectBase + static_cast<int>(i), inst.Data);
+    }
 
-        const bool runEnds = (i + 1 == m_SubmittedInstances.size()) || (m_SubmittedInstances[i + 1].Key != inst.Key);
+    // (2) 인자: 같은 그리기 구간 [runStart, runEnd) 마다, 패스별로 그 패스 비트가 있는 인스턴스(연속)를 인자 하나로
+    vector<IndirectDrawArgs> args[IPASS_END][IP_END];
+    const _uint passBits[IPASS_END] = { PASS_SHADOW, PASS_MAIN };
+    size_t runStart = 0;
+    for (size_t i = 0; i < m_SubmittedInstances.size(); ++i)
+    {
+        const bool runEnds = (i + 1 == m_SubmittedInstances.size()) || !sameDraw(m_SubmittedInstances[i + 1], m_SubmittedInstances[i]);
         if (!runEnds)
             continue;
 
-        CVIBuffer* pMesh = inst.pMesh;     // 같은 구간은 GPU 버퍼가 같으니 아무 원소의 것이나 써도 된다
+        const SubmittedInstance& head = m_SubmittedInstances[runStart];     // 같은 구간은 GPU 버퍼·구간이 같으니 아무 원소의 것이나 써도 된다
+        for (int p = 0; p < IPASS_END; ++p)
+        {
+            size_t first = SIZE_MAX, count = 0;
+            for (size_t k = runStart; k <= i; ++k)
+            {
+                if ((m_SubmittedInstances[k].PassMask & passBits[p]) == 0)
+                    continue;
+                if (first == SIZE_MAX)
+                    first = k;
+                ++count;
+            }
+            if (count == 0)
+                continue;
 
-        IndirectDrawArgs arg{};
-        arg.VBV = pMesh->VertexBufferView();
-        arg.IBV = pMesh->IndexBufferView();
-        arg.ObjectBase = static_cast<UINT>(objectBase + runStart);
-        arg.Draw.IndexCountPerInstance = pMesh->Get_IndexNum();
-        arg.Draw.InstanceCount = static_cast<UINT>(i + 1 - runStart);
-        arg.Draw.StartIndexLocation = 0;
-        arg.Draw.BaseVertexLocation = 0;
-        arg.Draw.StartInstanceLocation = 0;     // SV_InstanceID 는 이 값과 상관없이 0 부터라 ObjectBase 로 넘긴다
-        pFrameResource->m_IndirectArgBuffer->CopyData(argFirst + static_cast<int>(argIndex), arg);
-
-        ++argIndex;
+            IndirectDrawArgs arg{};
+            arg.VBV = head.pMesh->VertexBufferView();
+            arg.IBV = head.pMesh->IndexBufferView();
+            arg.ObjectBase = static_cast<UINT>(objectBase + first);
+            arg.Draw.IndexCountPerInstance = head.IndexCount;
+            arg.Draw.InstanceCount = static_cast<UINT>(count);
+            arg.Draw.StartIndexLocation = head.StartIndex;
+            arg.Draw.BaseVertexLocation = head.BaseVertex;
+            arg.Draw.StartInstanceLocation = 0;     // SV_InstanceID 는 이 값과 상관없이 0 부터라 ObjectBase 로 넘긴다
+            args[p][head.Pipeline].push_back(arg);
+        }
         runStart = i + 1;
     }
 
-    m_IndirectArgFirst = argFirst;
-    m_IndirectArgCount = meshCount;
+    size_t argTotal = 0;
+    for (auto& passArgs : args)
+        for (auto& list : passArgs)
+            argTotal += list.size();
+
+    const _int argFirst = pFrameResource->Alloc_IndirectArgs(static_cast<_uint>(argTotal));
+    if (argFirst < 0)
+    {
+        OutputDebugStringW(L"[Renderer] MAX_INDIRECT_DRAWS exceeded, instanced objects skipped this frame\n");
+        m_SubmittedInstances.clear();
+        return;
+    }
+
+    _int cursor = argFirst;
+    for (int p = 0; p < IPASS_END; ++p)
+    {
+        for (int ip = 0; ip < IP_END; ++ip)
+        {
+            const vector<IndirectDrawArgs>& list = args[p][ip];
+            if (list.empty())
+                continue;
+            pFrameResource->m_IndirectArgBuffer->CopyRange(cursor, list.data(), static_cast<UINT>(list.size()));
+            m_ArgRanges[p][ip].First = cursor;
+            m_ArgRanges[p][ip].Count = static_cast<_uint>(list.size());
+            cursor += static_cast<_int>(list.size());
+        }
+    }
+
     m_SubmittedInstances.clear();
 }
 
@@ -276,7 +350,8 @@ HRESULT CRenderer::Initialize(void* pArg)
 
 void CRenderer::Render()
 {
-    Build_IndirectDraws();      // 오브젝트들이 LateTick 에서 제출한 인스턴스 → 오브젝트 버퍼 + 간접 인자 버퍼 (그림자/메인 패스가 같이 쓴다)
+    Run_Submitters();           // RG_SUBMIT (지형): 카메라·그림자 행렬이 다 정해진 지금 컬링해서 제출
+    Build_IndirectDraws();      // 오브젝트들이 제출한 인스턴스 → 오브젝트 버퍼 + 간접 인자 버퍼 (그림자/메인 패스가 같이 쓴다)
 
 #pragma region ShadowPass
     m_GameInstance->Reset_CommandList_and_Allocator(m_GameInstance->GetPSO("ShadowPSO"));
@@ -301,8 +376,10 @@ void CRenderer::Render()
     Render_NonBlend();
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowSkinnedPSO"));   // 스키닝 캐릭터도 그림자를 드리운다
     Render_Skinned();
-    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowInstancedPSO")); // 오브젝트 버퍼 인스턴싱 (나무)
-    Render_Instanced();
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowInstancedPSO")); // 오브젝트 버퍼 + ExecuteIndirect (나무, 탱크, 지형)
+    Render_Instanced(IP_DEFAULT, IPASS_SHADOW);
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowInstancedSkinnedPSO")); // 캐릭터
+    Render_Instanced(IP_SKINNED, IPASS_SHADOW);
     m_GameInstance->Set_ShadowPass(false);
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_GameInstance->m_ShadowMap->m_Resource,
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_GENERIC_READ));
@@ -562,8 +639,12 @@ void CRenderer::Render_Scene_Forward()
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SkinnedPSO"));
     Render_Skinned();
 
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("InstancedPosNorPSO"));
+    Render_Instanced(IP_POSNOR, IPASS_MAIN);
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("InstancedPSO"));
-    Render_Instanced();
+    Render_Instanced(IP_DEFAULT, IPASS_MAIN);
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("InstancedSkinnedPSO"));
+    Render_Instanced(IP_SKINNED, IPASS_MAIN);
 
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("EffectPSO"));
     Render_Blend();
@@ -609,8 +690,12 @@ void CRenderer::Render_Scene_Deferred()
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferSkinnedPSO"));
     Render_Skinned();
 
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferInstancedPosNorPSO"));
+    Render_Instanced(IP_POSNOR, IPASS_MAIN);
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferInstancedPSO"));
-    Render_Instanced();
+    Render_Instanced(IP_DEFAULT, IPASS_MAIN);
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferInstancedSkinnedPSO"));
+    Render_Instanced(IP_SKINNED, IPASS_MAIN);
     EndGpuEvent(m_CommandList);
 
     // (2) 라이팅 패스 -----------------------------------------------------------
@@ -903,18 +988,33 @@ void CRenderer::Render_Skinned()
 // GPU 주도 렌더링 2단계: 제출된 인스턴스 전부 = ExecuteIndirect 한 번 (메시 종류 수만큼의 Draw 를 GPU 가 인자 버퍼에서 읽어 실행)
 // 그림자 패스와 메인 패스에서 같은 인자를 두 번 쓴다 (Build_IndirectDraws 는 프레임당 한 번)
 // PSO 는 부르는 쪽이 패스에 맞게 건다 (ShadowInstancedPSO / InstancedPSO / GBufferInstancedPSO)
-void CRenderer::Render_Instanced()
+void CRenderer::Run_Submitters()
 {
-    if (m_IndirectArgFirst < 0 || m_IndirectArgCount == 0)
+    for (auto& pGameObject : m_vRenderObjects[RG_SUBMIT])
+    {
+        pGameObject->Render();      // 그리지 않고 Submit_* 만 부른다
+        Safe_Release(pGameObject);
+    }
+    m_vRenderObjects[RG_SUBMIT].clear();
+}
+
+void CRenderer::Render_Instanced(INSTANCE_PIPELINE ePipeline, INSTANCE_PASS ePass)
+{
+    const ARG_RANGE& range = m_ArgRanges[ePass][ePipeline];
+    if (range.First < 0 || range.Count == 0)
         return;
+
+    // 스키닝: 셰이더가 gBonePalette[ExtraIndex + 뼈 번호] 로 읽으므로 slot 10 에 팔레트 버퍼 시작을 건다
+    if (ePipeline == IP_SKINNED)
+        m_CommandList->SetGraphicsRootShaderResourceView(10, m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0));
 
     // 토폴로지는 시그니처로 바꿀 수 없어서 직접 건다 (VBV / IBV 는 인자마다 시그니처가 건다)
     m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
     ID3D12Resource* pArgBuffer = m_GameInstance->Get_Current_FrameResource()->m_IndirectArgBuffer->Resource();
-    m_CommandList->ExecuteIndirect(m_InstancedCmdSignature, m_IndirectArgCount,
-        pArgBuffer, static_cast<UINT64>(m_IndirectArgFirst) * sizeof(IndirectDrawArgs),
-        nullptr, 0);     // 개수 버퍼 없음: 항상 m_IndirectArgCount 개 (3단계에서 GPU 가 센 개수로 바꿀 수 있는 자리)
+    m_CommandList->ExecuteIndirect(m_InstancedCmdSignature, range.Count,
+        pArgBuffer, static_cast<UINT64>(range.First) * sizeof(IndirectDrawArgs),
+        nullptr, 0);     // 개수 버퍼 없음: 항상 range.Count 개 (3단계에서 GPU 가 센 개수로 바꿀 수 있는 자리)
 
     // ExecuteIndirect 가 바꾼 바인딩(VB 슬롯 0, IB, 루트 slot 13)은 호출 뒤 정의되지 않은 상태가 된다.
     // VB/IB 는 다음 오브젝트가 Render 에서 다시 걸고, slot 13 은 여기서 0 으로 되돌린다

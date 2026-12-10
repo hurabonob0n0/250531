@@ -76,6 +76,7 @@ HRESULT CCharacter::Initialize(void* pArg)
 		CBBinding* pCB = static_cast<CBBinding*>(m_GameInstance->Get_Component("CBBindingCom", nullptr));
 		const _uint iMat = m_pModel->Get_MeshMaterialIndex(i);
 		pCB->Set_MaterialIndex(iMat < MaterialIndices.size() ? MaterialIndices[iMat] : 0);
+		m_MeshMaterials.push_back(iMat < MaterialIndices.size() ? MaterialIndices[iMat] : 0);
 		pCB->Set_TexCoordMatrix(XMMatrixIdentity());
 		m_MeshCBs.push_back(pCB);
 	}
@@ -230,7 +231,7 @@ void CCharacter::Update_Movement(float fTimeDelta)
 
 void CCharacter::LateTick(float fTimeDelta)
 {
-	__super::LateTick(fTimeDelta);		// RG_SKINNED 에 등록
+	// GPU 주도 렌더링: RG_SKINNED 에 등록하지 않고 아래에서 메시마다 제출한다 (IP_SKINNED, ExecuteIndirect)
 
 	// 본 팔레트를 이번 프레임 FrameResource 버퍼의 내 구간에 쓴다
 	// 그림자 패스와 메인 패스가 같은 팔레트를 쓰므로 한 번만 올린다
@@ -244,12 +245,20 @@ void CCharacter::LateTick(float fTimeDelta)
 		m_PaletteAddress = pFrame->Get_BonePaletteAddress(static_cast<_uint>(iFirst));
 	}
 
-	const _matrix World = XMLoadFloat4x4(&m_WorldMatrix);
-	for (CBBinding* pCB : m_MeshCBs)
+	if (!m_bPaletteReady)
+		return;
+
+	// 메시마다 제출. 셰이더는 gBonePalette[ExtraIndex + 뼈 번호] 로 이 캐릭터 구간을 읽는다
+	ObjectData data{};
+	XMStoreFloat4x4(&data.World, XMMatrixTranspose(XMLoadFloat4x4(&m_WorldMatrix)));	// CBBinding::Set_WorldMatrix 와 같이 전치
+	data.ExtraIndex = static_cast<UINT>(iFirst);
+
+	CRenderer::SUBMIT_DESC desc{};
+	desc.Pipeline = CRenderer::IP_SKINNED;
+	for (_uint i = 0; i < m_pModel->Get_NumMeshes(); ++i)
 	{
-		pCB->Set_CBIndex();
-		pCB->Set_WorldMatrix(World);
-		pCB->Update_CBView();
+		data.MaterialIndex = m_MeshMaterials[i];
+		m_RendererCom->Submit_Draw(m_pModel->Get_Mesh(i), data, desc);
 	}
 }
 

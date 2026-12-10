@@ -48,6 +48,11 @@ public:
     void Make_Buffer(const char* pHeightFilePath);
     HRESULT Render(int instanceNum = 1) override;
 
+    /* GPU 주도 렌더링: Render() 대신 보이는 청크(+치마)를 렌더러에 제출한다. CRenderer::Run_Submitters 에서 부른다
+       (카메라·그림자 행렬이 다 정해진 뒤). 카메라 절두체에 든 청크 = 메인 패스, 빛 절두체에 든 청크 = 그림자 패스.
+       LOD 는 Render() 와 같이 카메라 기준 하나라서 두 패스의 지형과 그림자가 어긋나지 않는다 */
+    void Submit_Draws(class CRenderer* pRenderer, const ObjectData& data);
+
 public:
     /* 디버그용 통계 - 이번 프레임에 실제로 그린 양 */
     _uint Get_DrawnChunks() const { return m_DrawnChunks; }

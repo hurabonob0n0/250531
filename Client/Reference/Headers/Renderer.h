@@ -9,7 +9,30 @@ class CVIBuffer;
 class ENGINE_DLL CRenderer : public CComponent
 {
 public:
-	enum RENDERGROUP { RG_PRIORITY, RG_NONLIGHT, RG_NONBLEND, RG_BLEND, RG_UI,RG_BULLETPATH, RG_SKINNED, RG_END };	// RG_SKINNED: skinned characters (week 3), own PSOs in shadow / forward / G-Buffer passes
+	enum RENDERGROUP { RG_PRIORITY, RG_NONLIGHT, RG_NONBLEND, RG_BLEND, RG_UI,RG_BULLETPATH, RG_SKINNED, RG_SUBMIT, RG_END };	// RG_SKINNED: skinned characters (week 3), own PSOs in shadow / forward / G-Buffer passes
+	/* RG_SUBMIT: 그리지 않는 그룹. Render() 맨 앞(Build_IndirectDraws 직전)에 Render() 를 불러 준다 → 그 안에서 Submit_* 를 부른다.
+	   카메라·그림자 행렬이 다 정해진 뒤에 컬링해서 제출해야 하는 오브젝트용 (지형 청크) */
+
+	/* 간접 그리기의 셰이더 종류. 종류마다 PSO 가 달라서 ExecuteIndirect 도 따로 부른다 */
+	enum INSTANCE_PIPELINE {
+		IP_DEFAULT,		// Default.hlsl  (InstancedPSO / GBufferInstancedPSO / ShadowInstancedPSO): 나무, 탱크, 지형
+		IP_POSNOR,		// Default3.hlsl (InstancedPosNorPSO / GBufferInstancedPosNorPSO): 드론, 제트기. 그림자 없음
+		IP_SKINNED,		// Default.hlsl SKINNED (Instanced/GBufferInstanced/ShadowInstanced SkinnedPSO): 캐릭터. ExtraIndex = 본 팔레트 첫 칸
+		IP_END
+	};
+	/* 어느 패스에서 그릴지 (비트). 지형처럼 패스마다 컬링 결과가 다른 것만 나눠서 넘긴다 */
+	enum PASS_MASK { PASS_SHADOW = 1, PASS_MAIN = 2, PASS_ALL = 3 };
+	enum INSTANCE_PASS { IPASS_SHADOW, IPASS_MAIN, IPASS_END };
+
+	/* Submit_Draw 의 추가 옵션. 기본값 = Submit_Instance 와 같다 */
+	struct SUBMIT_DESC {
+		const TrackDeformData*	pTrack = nullptr;			// 탱크 궤도만
+		INSTANCE_PIPELINE		Pipeline = IP_DEFAULT;
+		_uint					PassMask = PASS_ALL;
+		UINT					IndexCount = 0;				// 0 = 인덱스 버퍼 전체. 지형 청크처럼 한 버퍼의 일부만 그릴 때
+		UINT					StartIndex = 0;
+		INT						BaseVertex = 0;
+	};
 
 public:
 	CRenderer(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pCommandList ,class CGameInstance* pGameInstance);
@@ -40,6 +63,8 @@ public:
 	   pTrack: 탱크 궤도 메시만 넘긴다. 렌더러가 궤도 버퍼에 복사하고 data.ExtraIndex 를 채운다 (nullptr = 변형 없음)
 	   묶는 기준은 메시 포인터가 아니라 정점 버퍼 GPU 주소: Clone 한 메시는 CVIBuffer 객체는 달라도 GPU 버퍼는 같아서 한 Draw 로 묶인다 */
 	void Submit_Instance(CVIBuffer* pMesh, const ObjectData& data, const TrackDeformData* pTrack = nullptr);
+	/* Submit_Instance 의 일반형: 셰이더 종류, 패스, 인덱스 구간까지 정한다. 같은 (종류, 정점·인덱스 버퍼, 구간) 끼리 한 인자로 묶인다 */
+	void Submit_Draw(CVIBuffer* pMesh, const ObjectData& data, const SUBMIT_DESC& desc);
 
 private:
 	vector<CRenderObject*> m_vRenderObjects[RG_END];
@@ -47,16 +72,23 @@ private:
 
 	/* 2단계 간접 그리기 */
 	struct SubmittedInstance {
-		UINT64			Key;		// 정점 버퍼 GPU 주소 (정렬·묶기 기준)
+		/* 정렬·묶기 기준: 종류 → 정점 버퍼 → 인덱스 버퍼 → 구간 → 패스 순서 (이 값이 모두 같으면 한 인자의 인스턴스) */
+		_uint			Pipeline;
+		UINT64			VBKey;		// 정점 버퍼 GPU 주소
+		UINT64			IBKey;		// 인덱스 버퍼 GPU 주소
+		UINT			StartIndex;
+		UINT			IndexCount;
+		INT				BaseVertex;
+		_uint			PassMask;
 		CVIBuffer*		pMesh;
 		ObjectData		Data;
 		bool			HasTrack;
 		TrackDeformData	Track;
 	};
+	struct ARG_RANGE { _int First = -1; _uint Count = 0; };		// 인자 버퍼 안에서 (패스, 종류) 하나의 구간
 	vector<SubmittedInstance>	m_SubmittedInstances;			// 이번 프레임 제출분. Build_IndirectDraws 가 비운다
 	ID3D12CommandSignature*		m_InstancedCmdSignature = nullptr;	// VBV + IBV + 루트 상수(slot 13) + DrawIndexed
-	_int						m_IndirectArgFirst = -1;		// 이번 프레임 인자 버퍼 첫 칸. -1 = 그릴 것 없음
-	_uint						m_IndirectArgCount = 0;			// 인자 개수 = 메시 종류 수
+	ARG_RANGE					m_ArgRanges[IPASS_END][IP_END];	// 이번 프레임 인자 구간. Count 0 = 그릴 것 없음
 
 private:
 	class CGameInstance* m_GameInstance;
@@ -69,7 +101,8 @@ private:
 	void Render_UI();
 	void Render_BulletPath();
 	void Render_Skinned();	// RG_SKINNED. Caller sets the skinned PSO for the pass
-	void Render_Instanced();	// 제출된 인스턴스 전부를 ExecuteIndirect 한 번으로. 부르는 쪽이 패스에 맞는 (Shadow/GBuffer)InstancedPSO 를 건다
+	void Render_Instanced(INSTANCE_PIPELINE ePipeline, INSTANCE_PASS ePass);	// (종류, 패스) 의 인자 전부를 ExecuteIndirect 한 번으로. 부르는 쪽이 맞는 PSO 를 건다
+	void Run_Submitters();		// RG_SUBMIT 오브젝트의 Render() = 제출
 	void Build_IndirectDraws();	// Render() 시작: 제출분을 메시별로 정렬 → 오브젝트 버퍼 + 간접 인자 버퍼 채우기
 	HRESULT Create_CommandSignatures();
 	void Bind_ObjectBuffer();		// DefaultRS slot 12: this frame object buffer, slot 13: object base = 0, slot 14: track deform buffer

@@ -40,7 +40,7 @@ VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID, uint instanceID : SV_Ins
 
 #if defined(SKINNED)
     // The shadow has to follow the animated pose too (same skinning as Default.hlsl).
-    float3 posL = mul(float4(vin.PosL, 1.0f), SkinMatrix(vin.BoneIndices, vin.BoneWeights)).xyz;
+    float3 posL = mul(float4(vin.PosL, 1.0f), SkinMatrix(vin.BoneIndices, vin.BoneWeights, SKIN_PALETTE_BASE(obj))).xyz;
 #elif defined(OBJECT_BUFFER)
     float3 posL = vin.PosL;
     if (obj.ExtraIndex != 0xFFFFFFFF)   // 탱크 궤도: Default.hlsl 과 같은 변형 (그림자가 궤도와 맞도록)

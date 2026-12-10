@@ -27,27 +27,42 @@ struct VertexOut
     float3 PosW : POSITION1;
     float3 NormalW : NORMAL;
     float2 TexC : TEXCOORD;
+    nointerpolation uint MaterialIndex : MATINDEX;	// PS 가 b0 대신 이걸 읽는다 (Default.hlsl 의 ObjInfo 와 같은 이유: 예전 VS / 오브젝트 버퍼 VS 가 PS 를 같이 쓴다)
 };
 
-VertexOut VS(VertexIn vin)
+VertexOut VS(VertexIn vin, uint instanceID : SV_InstanceID)
 {
     VertexOut vout = (VertexOut) 0.0f;
 
+#ifdef OBJECT_BUFFER
+    // GPU 주도 렌더링: 드론·제트기도 오브젝트 버퍼에서 읽는다
+    ObjectData obj = gObjectData[gObjectBase + instanceID];
+    float4x4 world = obj.WorldMat;
+    vout.MaterialIndex = obj.MaterialIndex;
+#else
+    float4x4 world = gWorld;
+    vout.MaterialIndex = gMaterialIndex;
+#endif
+
 	// Fetch the material data.
-    MaterialData matData = gMaterialData[gMaterialIndex];
+    MaterialData matData = gMaterialData[vout.MaterialIndex];
 
     // Transform to world space.
-    float4 posW = mul(float4(vin.PosL, 1.0f), gWorld);
+    float4 posW = mul(float4(vin.PosL, 1.0f), world);
     vout.PosW = posW.xyz;
 
     // Assumes nonuniform scaling; otherwise, need to use inverse-transpose of world matrix.
-    vout.NormalW = mul(vin.NormalL, (float3x3) gWorld);
+    vout.NormalW = mul(vin.NormalL, (float3x3) world);
 
     // Transform to homogeneous clip space.
     vout.PosH = mul(posW, gViewProj);
 	
 	// Output vertex attributes for interpolation across triangle.
+#ifdef OBJECT_BUFFER
+    float4 texC = float4(vin.TexC * obj.UVScaleOffset.xy + obj.UVScaleOffset.zw, 0.0f, 1.0f);
+#else
     float4 texC = mul(float4(vin.TexC, 0.0f, 1.0f), gTexTransform);
+#endif
     vout.TexC = mul(texC, matData.MatTransform).xy;
 	
     return vout;
@@ -58,7 +73,7 @@ VertexOut VS(VertexIn vin)
 // shininess 1 and no reflection, so the flag tells the lighting pass to skip shadow and reflection.
 GBufferOut PS(VertexOut pin)
 {
-    MaterialData matData = gMaterialData[gMaterialIndex];
+    MaterialData matData = gMaterialData[pin.MaterialIndex];
     float4 diffuseAlbedo = matData.DiffuseAlbedo;
     float4 diffuseTex = gTextureMaps[matData.DiffuseMapIndex].Sample(gsamAnisotropicWrap, pin.TexC);
     diffuseAlbedo *= float4(SRGBToLinear(diffuseTex.rgb), diffuseTex.a);	// sRGB texture -> linear
@@ -76,7 +91,7 @@ GBufferOut PS(VertexOut pin)
 float4 PS(VertexOut pin) : SV_Target
 {
 	// Fetch the material data.
-    MaterialData matData = gMaterialData[gMaterialIndex];
+    MaterialData matData = gMaterialData[pin.MaterialIndex];
     float4 diffuseAlbedo = matData.DiffuseAlbedo;
     float3 fresnelR0 = matData.FresnelR0;
     float roughness = matData.Roughness;

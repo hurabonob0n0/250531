@@ -39,6 +39,7 @@ private:
 private:
 	CMeshModel* m_VIBuffer;
 	CBBinding* m_CBBindingCom;
+	_uint m_MaterialIndex = 0;	/* GPU-driven: ObjectData.MaterialIndex */
 	
 
 public:

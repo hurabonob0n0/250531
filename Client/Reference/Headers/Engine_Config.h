@@ -152,7 +152,10 @@
 ---------------------------------------------------------------------------*/
 #define MAX_SKIN_MATRICES       8192
 
-#define MAX_OBJECT_DATA 4096
-// GPU 주도 렌더링 2단계: 한 프레임 ExecuteIndirect 인자 수 (= 그리는 메시 종류 수 합계, IndirectDrawArgs 56B)
-#define MAX_INDIRECT_DRAWS      1024
+/* GPU 주도 렌더링: 한 프레임 제출 수(오브젝트 데이터 112B)와 ExecuteIndirect 인자 수(56B).
+   지형이 가장 많다: 청크 32x32 = 1024개 x (격자 1 + 치마 최대 4) = 5120 제출, 인자는 패스마다라서 최대 그 2배.
+   넘치면 Build_IndirectDraws 가 그 프레임의 간접 그리기를 통째로 건너뛴다 (12/10: 4096/1024 일 때 조준 화면에서 지형·나무·탱크가 사라짐 -
+   카메라가 수평이라 보이는 청크가 많아져 인자 1024 를 넘었다). 프레임 리소스 3개 x (1.8MB + 0.9MB) */
+#define MAX_OBJECT_DATA         16384
+#define MAX_INDIRECT_DRAWS      16384
 #define MAX_TRACK_DEFORMS       256     // 탱크 궤도 변형 데이터 칸 (탱크 1대 = 2칸)

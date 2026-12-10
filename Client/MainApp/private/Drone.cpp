@@ -39,7 +39,8 @@ HRESULT CDrone::Initialize(void* pArg)
     //MD.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("DroneD", CTexture::Create(L"../bin/Models/Drone/Drone.dds"));
     MD.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("DroneD", L"../bin/Models/Drone/Drone.dds");
     MD.NormalMapIndex = 200;// CGameInstance::Get_Instance()->Add_Texture("DroneD", CTexture::Create(L"../bin/Models/Drone/Drone.dds"));
-    m_CBBindingCom->Set_MaterialIndex(CGameInstance::Get_Instance()->Add_Material("DroneMat", MD));
+    m_MaterialIndex = CGameInstance::Get_Instance()->Add_Material("DroneMat", MD);
+    m_CBBindingCom->Set_MaterialIndex(m_MaterialIndex);
     m_CBBindingCom->Set_TexCoordMatrix(XMMatrixIdentity());
 
     
@@ -133,9 +134,15 @@ void CDrone::Tick(float fTimeDelta)
 
 void CDrone::LateTick(float fTimeDelta)
 {
-    __super::LateTick(fTimeDelta);
+    /* GPU 주도 렌더링: 렌더 그룹(RG_NONLIGHT) 대신 제출. PosNor 셰이더, 예전처럼 그림자 패스에는 안 그린다 */
+    ObjectData data{};
+    XMStoreFloat4x4(&data.World, XMMatrixTranspose(m_TransformCom->Get_WorldMatrix()));
+    data.MaterialIndex = m_MaterialIndex;
 
-    m_CBBindingCom->Set_World_TexCoord_And_Update(m_TransformCom, m_TexCoordTransformCom);
+    CRenderer::SUBMIT_DESC desc{};
+    desc.Pipeline = CRenderer::IP_POSNOR;
+    desc.PassMask = CRenderer::PASS_MAIN;
+    m_RendererCom->Submit_Draw(m_VIBuffer->Get_Mesh(0), data, desc);
 }
 
 void CDrone::Render()

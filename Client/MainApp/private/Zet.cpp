@@ -33,7 +33,8 @@ HRESULT CZet::Initialize(void* pArg)
 	//MD.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("ZetD", CTexture::Create(L"../bin/Models/Zet/Zet_D.dds"));
 	MD.DiffuseMapIndex = CGameInstance::Get_Instance()->Add_Texture("ZetD", L"../bin/Models/Zet/Zet_D.dds");
 	MD.NormalMapIndex = 200;// CGameInstance::Get_Instance()->Add_Texture("DroneD", CTexture::Create(L"../bin/Models/Drone/Drone.dds"));
-	m_CBBindingCom->Set_MaterialIndex(CGameInstance::Get_Instance()->Add_Material("ZetMat", MD));
+	m_MaterialIndex = CGameInstance::Get_Instance()->Add_Material("ZetMat", MD);
+	m_CBBindingCom->Set_MaterialIndex(m_MaterialIndex);
 	m_CBBindingCom->Set_TexCoordMatrix(XMMatrixIdentity());
 
 	m_TransformCom->Set_Scale(10.f);
@@ -67,9 +68,15 @@ void CZet::LateTick(float fTimeDelta)
 {
 	if (isAlive)
 	{
-		__super::LateTick(fTimeDelta);
-		m_CBBindingCom->Set_World_TexCoord_And_Update(m_TransformCom, m_TexCoordTransformCom);
+		/* GPU-driven rendering: submit instead of RG_NONLIGHT. PosNor shader, main passes only (no shadow, as before) */
+		ObjectData data{};
+		XMStoreFloat4x4(&data.World, XMMatrixTranspose(m_TransformCom->Get_WorldMatrix()));
+		data.MaterialIndex = m_MaterialIndex;
 
+		CRenderer::SUBMIT_DESC desc{};
+		desc.Pipeline = CRenderer::IP_POSNOR;
+		desc.PassMask = CRenderer::PASS_MAIN;
+		m_RendererCom->Submit_Draw(m_VIBuffer->Get_Mesh(0), data, desc);
 	}
 
 }

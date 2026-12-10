@@ -84,13 +84,20 @@ StructuredBuffer<float4x4> gBonePalette : register(t3, space1);
 
 // Blend the (up to) 4 bone matrices by weight, then transform the vertex once.
 // Same result as transforming by each bone and blending the positions, but one mul per attribute.
-float4x4 SkinMatrix(uint4 boneIndices, float4 boneWeights)
+// paletteBase: 오브젝트 버퍼 경로는 slot 10 이 팔레트 버퍼 시작이라 캐릭터 구간의 첫 칸(ObjectData.ExtraIndex)을 더한다. 예전 경로는 0
+float4x4 SkinMatrix(uint4 boneIndices, float4 boneWeights, uint paletteBase)
 {
-    return gBonePalette[boneIndices.x] * boneWeights.x
-         + gBonePalette[boneIndices.y] * boneWeights.y
-         + gBonePalette[boneIndices.z] * boneWeights.z
-         + gBonePalette[boneIndices.w] * boneWeights.w;
+    return gBonePalette[paletteBase + boneIndices.x] * boneWeights.x
+         + gBonePalette[paletteBase + boneIndices.y] * boneWeights.y
+         + gBonePalette[paletteBase + boneIndices.z] * boneWeights.z
+         + gBonePalette[paletteBase + boneIndices.w] * boneWeights.w;
 }
+
+#ifdef OBJECT_BUFFER
+    #define SKIN_PALETTE_BASE(obj) (obj.ExtraIndex)
+#else
+    #define SKIN_PALETTE_BASE(obj) (0u)
+#endif
 #endif
 
 

@@ -27,6 +27,7 @@ public:
 private:
 	CVIBuffer_Terrain* m_VIBufferCom;
 	CBBinding* m_CBBindingCom;
+	_uint m_MaterialIndex = 0;	/* GPU-driven: ObjectData.MaterialIndex */
 
 
 public:

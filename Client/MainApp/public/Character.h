@@ -48,6 +48,7 @@ private:
 	CSkinnedModel*		m_pModel = nullptr;
 	CAnimator*			m_pAnimator = nullptr;
 	vector<CBBinding*>	m_MeshCBs;					// 메시마다 머티리얼이 달라서 오브젝트 상수 버퍼도 메시마다
+	vector<_uint>		m_MeshMaterials;			// GPU 주도 렌더링: 메시별 ObjectData.MaterialIndex
 	CTerrain*			m_pTerrain = nullptr;
 
 	int					m_iIdle = -1, m_iWalk = -1, m_iRun = -1;

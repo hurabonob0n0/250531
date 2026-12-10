@@ -101,6 +101,12 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		static const D3D_SHADER_MACRO objectBufferDefines[] = { { "OBJECT_BUFFER", "1" }, { nullptr, nullptr } };
 		m_ShaderMgr->AddShader("InstancedVS", CShader::ST_VS, L"../bin/Shaders1/Default.hlsl", objectBufferDefines);
 		m_ShaderMgr->AddShader("ShadowInstancedVS", CShader::ST_VS, L"../bin/Shaders1/Shadows.hlsl", objectBufferDefines);
+		m_ShaderMgr->AddShader("InstancedPosNorVS", CShader::ST_VS, L"../bin/Shaders1/Default3.hlsl", objectBufferDefines);	// 드론·제트기
+
+		// 캐릭터: 스키닝 + 오브젝트 버퍼 (팔레트 첫 칸 = ObjectData.ExtraIndex)
+		static const D3D_SHADER_MACRO skinnedObjectBufferDefines[] = { { "SKINNED", "1" }, { "OBJECT_BUFFER", "1" }, { nullptr, nullptr } };
+		m_ShaderMgr->AddShader("InstancedSkinnedVS", CShader::ST_VS, L"../bin/Shaders1/Default.hlsl", skinnedObjectBufferDefines);
+		m_ShaderMgr->AddShader("ShadowInstancedSkinnedVS", CShader::ST_VS, L"../bin/Shaders1/Shadows.hlsl", skinnedObjectBufferDefines);
 	}
 
 	//PSOMgr
@@ -345,6 +351,48 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_PSOMgr->AddPSO("ShadowInstancedPSO", CPSO::Create()->
 			SetInputLayout(CPSO::IT_MESH)->
 			SetVS(m_ShaderMgr->GetShaderObj("ShadowInstancedVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("ShadowPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			setForShadow()->
+			Create_PSO());
+
+		// IP_POSNOR (드론·제트기): PosNorPSO / GBufferPosNorPSO 짝. 그림자 패스에는 원래 안 그린다
+		m_PSOMgr->AddPSO("InstancedPosNorPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("InstancedPosNorVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("PosNorPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			SetRTVFormat(HDR_FORMAT)->
+			Create_PSO());
+
+		m_PSOMgr->AddPSO("GBufferInstancedPosNorPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("InstancedPosNorVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("GBufferPosNorPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			SetRTVFormats(GBUFFER_COUNT, gbufferFormats)->
+			Create_PSO());
+
+		// IP_SKINNED (캐릭터): SkinnedPSO / GBufferSkinnedPSO / ShadowSkinnedPSO 짝
+		m_PSOMgr->AddPSO("InstancedSkinnedPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_ANIM_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("InstancedSkinnedVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("DefaultPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			SetRTVFormat(HDR_FORMAT)->
+			Create_PSO());
+
+		m_PSOMgr->AddPSO("GBufferInstancedSkinnedPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_ANIM_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("InstancedSkinnedVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("GBufferPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			SetRTVFormats(GBUFFER_COUNT, gbufferFormats)->
+			Create_PSO());
+
+		m_PSOMgr->AddPSO("ShadowInstancedSkinnedPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_ANIM_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("ShadowInstancedSkinnedVS"))->
 			SetPS(m_ShaderMgr->GetShaderObj("ShadowPS"))->
 			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
 			setForShadow()->

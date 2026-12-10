@@ -66,6 +66,7 @@ public:
 
 public:
 	HRESULT Render(_uint iMeshIndex);
+	class CVIBuffer* Get_Mesh(_uint iMeshIndex) const;		// GPU 주도 렌더링: CRenderer::Submit_Draw 용. 범위 밖이면 nullptr
 
 private:
 	string							m_strFolder;		// "../bin/Models/Character/" (끝에 / 포함)

@@ -63,7 +63,7 @@ VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID, uint instanceID : SV_Ins
 #if defined(SKINNED)
     // Skinning: mesh space -> posed model space, then the usual world transform.
     // Normal/tangent use the 3x3 part (assumes no non-uniform scale in the bones).
-    float4x4 skin = SkinMatrix(vin.BoneIndices, vin.BoneWeights);
+    float4x4 skin = SkinMatrix(vin.BoneIndices, vin.BoneWeights, SKIN_PALETTE_BASE(obj));
     float3 posL     = mul(float4(vin.PosL, 1.0f), skin).xyz;
     float3 normalL  = mul(vin.NormalL, (float3x3)skin);
     float3 tangentL = mul(vin.TangentU, (float3x3)skin);
