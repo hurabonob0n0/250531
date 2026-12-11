@@ -503,6 +503,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 void CGameInstance::Update(CTimer* pTimer)
 {
 	m_FrameResourceMgr->BeginFrame();
+	CRenderer::Mark_FrameCpuStart();	// [측정] 펜스 대기 뒤부터 CPU 작업 시간
 
 	m_ObjectMgr->Update(pTimer->DeltaTime());
 }

@@ -46,6 +46,22 @@ static UINT  PointLightCount = 0;
 // 상태 콘솔 아래에 게임 쪽이 덧붙이는 줄 (CRenderer::Set_StatusExtraLines)
 static std::wstring s_StatusExtraLines;
 
+// [측정] CPU 시간 (GPU 주도 렌더링 전/후 비교, measure-before 브랜치에도 같은 코드)
+//   CPU 작업 = 펜스 대기 직후(CGameInstance::Update) ~ Present 직전: 오브젝트 Tick/LateTick + 렌더 명령 기록. 펜스 대기·Present 는 뺀다
+//   Render 기록 = CRenderer::Render() 시작 ~ Present 직전,  제출 정리 = Run_Submitters + Build_IndirectDraws (현재 빌드만)
+//   상태 콘솔 주기(0.25초) 평균
+static LARGE_INTEGER s_QpcFreq = {};
+static LARGE_INTEGER s_FrameCpuStart = {};
+static double s_SumCpuMs = 0.0, s_SumRenderMs = 0.0, s_SumBuildMs = 0.0;
+static UINT   s_TimedFrames = 0;
+static double s_AvgCpuMs = 0.0, s_AvgRenderMs = 0.0, s_AvgBuildMs = 0.0;
+static std::wstring s_MeasureText;
+
+static double QpcToMs(const LARGE_INTEGER& from, const LARGE_INTEGER& to)
+{
+    return static_cast<double>(to.QuadPart - from.QuadPart) * 1000.0 / static_cast<double>(s_QpcFreq.QuadPart);
+}
+
 // PIX 이벤트 (패스별 GPU 시간 측정용). WinPixEventRuntime 없이 커맨드 리스트의 BeginEvent/EndEvent 를 직접 쓴다
 // metadata 0 = 유니코드 문자열 (PIX 의 옛 방식 형식). PIX 타임라인에 이름 붙은 구간으로 보인다
 static void BeginGpuEvent(ID3D12GraphicsCommandList* pCommandList, const wchar_t* name)
@@ -526,8 +542,15 @@ HRESULT CRenderer::Initialize(void* pArg)
 
 void CRenderer::Render()
 {
+    LARGE_INTEGER renderBegin;
+    QueryPerformanceCounter(&renderBegin);      // [측정] Render 기록 시간
+    LARGE_INTEGER buildBegin, buildEnd;
+    QueryPerformanceCounter(&buildBegin);       // [측정] 제출 정리 시간
     Run_Submitters();           // RG_SUBMIT (지형): 카메라·그림자 행렬이 다 정해진 지금 컬링해서 제출
     Build_IndirectDraws();      // 오브젝트들이 제출한 인스턴스 → 오브젝트 버퍼 + 인자 템플릿 + 컬링 입력 (그림자/메인 패스가 같이 쓴다)
+    QueryPerformanceCounter(&buildEnd);
+    if (s_QpcFreq.QuadPart != 0)
+        s_SumBuildMs += QpcToMs(buildBegin, buildEnd);
 
 #pragma region ShadowPass
     m_GameInstance->Reset_CommandList_and_Allocator(m_GameInstance->GetPSO("ShadowPSO"));
@@ -677,6 +700,16 @@ void CRenderer::Render()
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("UIPSO"));
     Render_UI();
     
+    // [측정] Present 직전까지가 CPU 작업 (Present 안의 ExecuteCommandLists·스왑 대기는 뺀다)
+    if (s_QpcFreq.QuadPart != 0 && s_FrameCpuStart.QuadPart != 0)
+    {
+        LARGE_INTEGER cpuEnd;
+        QueryPerformanceCounter(&cpuEnd);
+        s_SumCpuMs += QpcToMs(s_FrameCpuStart, cpuEnd);
+        s_SumRenderMs += QpcToMs(renderBegin, cpuEnd);
+        ++s_TimedFrames;
+    }
+
     m_GameInstance->Present();
 
     PassNum = 2;
@@ -1060,6 +1093,15 @@ void CRenderer::Update_StatusConsole()
     frameCount = 0;
     lastPrint = now;
 
+    if (s_TimedFrames > 0)      // [측정] 평균 내고 다시 모은다
+    {
+        s_AvgCpuMs = s_SumCpuMs / s_TimedFrames;
+        s_AvgRenderMs = s_SumRenderMs / s_TimedFrames;
+        s_AvgBuildMs = s_SumBuildMs / s_TimedFrames;
+        s_SumCpuMs = s_SumRenderMs = s_SumBuildMs = 0.0;
+        s_TimedFrames = 0;
+    }
+
     static const wchar_t* pathNames[RP_END] = { L"Forward", L"Deferred (풀스크린 루프: 모든 픽셀이 모든 점광원)", L"Deferred (조명 영역: 점광원마다 화면 사각형)" };
     static const wchar_t* debugNames[7] = { L"0 조명 결과", L"1 노멀", L"2 그림자", L"3 알베도", L"4 광택", L"5 발광", L"6 깊이" };
     static const wchar_t* bloomViewNames[3] = { L"최종 화면", L"bright pass 결과", L"블러 결과" };
@@ -1074,7 +1116,7 @@ void CRenderer::Update_StatusConsole()
     for (int i = 0; i < 20; ++i)
         bloomBar += (i < bloomSteps) ? L'#' : L'-';
 
-    wchar_t lines[16][160];
+    wchar_t lines[20][160];
     int n = 0;
     swprintf_s(lines[n++], L" 탱크 렌더러 상태 (0.25초마다 갱신)");
     swprintf_s(lines[n++], L" ------------------------------------------------------------------");
@@ -1088,6 +1130,9 @@ void CRenderer::Update_StatusConsole()
     swprintf_s(lines[n++], L" G-Buffer 썸네일 [H]          : %s", ShowGBufferThumbnails ? (RenderPath != RP_FORWARD ? L"켬 (알베도 | 노멀 | 광택 | 발광 | 깊이)" : L"켬 (Forward 에서는 안 보임)") : L"끔");
     swprintf_s(lines[n++], L" GPU 컬링        [C]          : %s  (검사 그림자 %u + 메인 %u 인스턴스, 간접 인자 %u개)", GpuCulling ? L"켬" : L"끔 (전부 그림)", s_LastCullCount[0], s_LastCullCount[1], s_LastArgCount);
     swprintf_s(lines[n++], L" 경계 구 보기    [Z] / 고정 [Q] : %s / %s", ShowCullSpheres ? L"켬 (초록 그려짐, 빨강 잘림)" : L"끔", FreezeCulling ? L"컬링 카메라 고정 (노란 절두체)" : L"카메라 따라감");
+    swprintf_s(lines[n++], L" [측정] CPU 작업              : %.3f ms  (Render 기록 %.3f, 제출 정리 %.3f ms)", s_AvgCpuMs, s_AvgRenderMs, s_AvgBuildMs);
+    if (!s_MeasureText.empty())
+        swprintf_s(lines[n++], L" [측정] %s", s_MeasureText.c_str());
     swprintf_s(lines[n++], L" 프레임                       : %.2f ms  (%.0f fps, CPU+GPU 합. 경로별 GPU 시간은 PIX 로)", msPerFrame, 1000.0 / msPerFrame);
 
     std::vector<std::wstring> allLines(lines, lines + n);
@@ -1130,6 +1175,18 @@ void CRenderer::Update_StatusConsole()
 void CRenderer::Set_StatusExtraLines(const wstring& lines)
 {
     s_StatusExtraLines = lines;
+}
+
+void CRenderer::Set_StatusMeasureText(const wstring& text)
+{
+    s_MeasureText = text;
+}
+
+void CRenderer::Mark_FrameCpuStart()
+{
+    if (s_QpcFreq.QuadPart == 0)
+        QueryPerformanceFrequency(&s_QpcFreq);
+    QueryPerformanceCounter(&s_FrameCpuStart);
 }
 
 void CRenderer::Render_Priority()

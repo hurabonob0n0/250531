@@ -2,6 +2,7 @@
 #include "Tree.h"
 #include "Terrain.h"
 #include "GameInstance.h"
+#include <random>
 
 CTree::CTree() : CRenderObject()
 {
@@ -64,6 +65,7 @@ HRESULT CTree::Initialize(void* pArg)
 	//}
 
 	Load_TreeInfos();
+	Generate_MeasureTrees();
 
 	return S_OK;
 }
@@ -82,6 +84,13 @@ void CTree::Tick(float fTimeDelta)
 
 	if (m_TreeInfos.size() == 0)
 		return;
+
+	// [측정] F5: 나무 수 x1 → x10 → x100 → x1
+	if (m_GameInstance->Key_Down(VK_F5))
+	{
+		m_MeasureScale = (m_MeasureScale == 1) ? 10 : (m_MeasureScale == 10) ? 100 : 1;
+		Update_MeasureText();
+	}
 
 	/*if (m_GameInstance->Key_Down(VK_RETURN))
 		Save_TreeInfos();*/
@@ -127,8 +136,10 @@ void CTree::LateTick(float fTimeDelta)
 void CTree::Submit_Instances()
 {
 	// 순서·묶기는 렌더러가 한다 (메시별 정렬 → 메시 하나당 간접 인자 하나)
-	for (auto& TI : m_TreeInfos)
+	m_ActiveCount = min(m_TreeInfos.size(), m_BaseCount * m_MeasureScale);
+	for (size_t i = 0; i < m_ActiveCount; ++i)
 	{
+		TreeInfo& TI = m_TreeInfos[i];
 		Make_TransformMatrix(TI);
 
 		ObjectData data{};
@@ -238,6 +249,37 @@ CRenderObject* CTree::Clone(void* pArg)
 	CTree* pInstance = new CTree(*this);
 	pInstance->Initialize(pArg);
 	return pInstance;
+}
+
+// [측정] 처음 150그루 뒤에 x100 까지 쓸 나무를 미리 만든다. 고정 씨앗이라 measure-before 브랜치(예전 경로)와 배치가 같다
+void CTree::Generate_MeasureTrees()
+{
+	m_BaseCount = m_TreeInfos.size();
+	if (m_BaseCount == 0 || m_Terrain == nullptr)
+		return;
+
+	std::mt19937 rng(20261210u);
+	std::uniform_int_distribution<int> typeDist(0, TREE_TYPE_COUNT - 1);
+	std::uniform_real_distribution<float> posDist(-600.f, 600.f);
+	std::uniform_real_distribution<float> scaleDist(0.5f, 1.f);
+	std::uniform_real_distribution<float> angleDist(0.f, 360.f);
+
+	m_TreeInfos.reserve(m_BaseCount * 100);
+	for (size_t i = m_BaseCount; i < m_BaseCount * 100; ++i)
+	{
+		TreeInfo ti(static_cast<_uint>(typeDist(rng)), _float2(posDist(rng), posDist(rng)));
+		ti.fScale = scaleDist(rng);
+		ti.fAngle = angleDist(rng);
+		ti.Set_Y(m_Terrain->Get_Terrain_Heights(ti.Position.x, ti.Position.z));
+		m_TreeInfos.push_back(ti);
+	}
+	Update_MeasureText();
+}
+
+void CTree::Update_MeasureText()
+{
+	const size_t count = min(m_TreeInfos.size(), m_BaseCount * m_MeasureScale);
+	m_RendererCom->Set_StatusMeasureText(L"나무 [F5]                   : x" + std::to_wstring(m_MeasureScale) + L" = " + std::to_wstring(count) + L"그루");
 }
 
 CTree::TreeInfo::TreeInfo()

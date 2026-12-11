@@ -55,7 +55,9 @@ public:
 	HRESULT Initialize(void* pArg) override;
 	void Render();
 	static const wchar_t* Get_RenderPathName();	// current render path (L key) for the window title
-	static void Set_StatusExtraLines(const wstring& lines);	// extra lines for the status console (e.g. animation state), one per \n
+	static void Set_StatusExtraLines(const wstring& lines);
+	static void Set_StatusMeasureText(const wstring& text);	// [measure] one status console line (tree count etc.)
+	static void Mark_FrameCpuStart();	// [measure] right after the fence wait (CGameInstance::Update). CPU time = here .. just before Present	// extra lines for the status console (e.g. animation state), one per \n
 
 	/* GPU 주도 렌더링 2단계: 오브젝트는 Draw 를 직접 부르지 않고 "이 메시를 이 데이터로 하나 그려 달라" 고 제출만 한다.
 	   LateTick 에서 부른다 (BeginFrame 뒤, Render 앞). 렌더러가 Render() 시작에서 메시별로 모아

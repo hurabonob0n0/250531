@@ -64,6 +64,8 @@ private:
 	void Save_TreeInfos();
 	void Load_TreeInfos();
 	void Submit_Instances();	// LateTick: 나무마다 CRenderer::Submit_Instance (종류 0, 1 은 메시 두 개)
+	void Generate_MeasureTrees();	// [측정] F5 용 추가 나무 (고정 씨앗, measure-before 브랜치와 같은 배치)
+	void Update_MeasureText();
 
 private:
 	vector< CMeshModel*> m_VIBuffers;
@@ -75,6 +77,11 @@ private:
 	_uint		m_MaterialIndex = 0;			// 나무 전부 "BarkMat" 하나 (예전에는 CBBinding 150개에 같은 값을 넣었다)
 
 	_uint		m_Test = 0;
+
+	// [측정] F5: 나무 수 x1 / x10 / x100. 처음 150그루 + 미리 만든 추가분 중 앞에서부터 m_ActiveCount 개만 그린다
+	size_t		m_BaseCount = 0;
+	size_t		m_ActiveCount = 0;
+	_uint		m_MeasureScale = 1;
 
 public:
 	void Free() override;
