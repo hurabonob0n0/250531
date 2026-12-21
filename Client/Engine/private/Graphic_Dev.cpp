@@ -1,11 +1,11 @@
-#include "Graphic_Dev.h"
+ï»¿#include "Graphic_Dev.h"
 #include "GameInstance.h"
 #include <dxgi1_5.h>    // IDXGIFactory5, DXGI_FEATURE_PRESENT_ALLOW_TEARING
 
 namespace
 {
-    // Flip ¸ğµ¨ Ã¢ ¸ğµå¿¡¼­´Â Present(0, 0)ÀÌ¾îµµ DWMÀÌ ÁÖ»çÀ²¸¶´Ù ÇÑ ¹ø¸¸ È­¸éÀ» ¹Ù²Û´Ù.
-    // ÁÖ»çÀ² Á¦ÇÑ ¾øÀÌ ±×¸®·Á¸é ½º¿ÒÃ¼ÀÎ°ú Present µÑ ´Ù tearingÀ» Çã¿ëÇØ¾ß ÇÑ´Ù.
+    // Flip ëª¨ë¸ ì°½ ëª¨ë“œì—ì„œëŠ” Present(0, 0)ì´ì–´ë„ DWMì´ ì£¼ì‚¬ìœ¨ë§ˆë‹¤ í•œ ë²ˆë§Œ í™”ë©´ì„ ë°”ê¾¼ë‹¤.
+    // ì£¼ì‚¬ìœ¨ ì œí•œ ì—†ì´ ê·¸ë¦¬ë ¤ë©´ ìŠ¤ì™‘ì²´ì¸ê³¼ Present ë‘˜ ë‹¤ tearingì„ í—ˆìš©í•´ì•¼ í•œë‹¤.
     bool s_bAllowTearing = false;
 
     bool CheckTearingSupport(IDXGIFactory4* pFactory4)
@@ -20,7 +20,7 @@ namespace
         return allowTearing == TRUE;
     }
 
-    // CreateSwapChain°ú ResizeBuffers´Â °°Àº ÇÃ·¡±×¸¦ ½á¾ß ÇÑ´Ù.
+    // CreateSwapChainê³¼ ResizeBuffersëŠ” ê°™ì€ í”Œë˜ê·¸ë¥¼ ì¨ì•¼ í•œë‹¤.
     UINT GetSwapChainFlags()
     {
         UINT flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
@@ -37,20 +37,20 @@ CGraphic_Dev::CGraphic_Dev() {};
 void CGraphic_Dev::Initialize(WindowInfo windowInfo)
 {
 #if defined(DEBUG) | defined(_DEBUG)
-    // D3D12 µğ¹ö±× ·¹ÀÌ¾î¸¦ È°¼ºÈ­ ÇÕ´Ï´Ù.
-    // [¼öÁ¤ Àü] ¼º°ø ½Ã Release¸¦ µÎ ¹ø È£Ãâ(ÀÌÁß Release), ½ÇÆĞ ½Ã ÃÊ±âÈ­ ¾È µÈ Æ÷ÀÎÅÍ¿¡ Release
+    // D3D12 ë””ë²„ê·¸ ë ˆì´ì–´ë¥¼ í™œì„±í™” í•©ë‹ˆë‹¤.
+    // [ìˆ˜ì • ì „] ì„±ê³µ ì‹œ Releaseë¥¼ ë‘ ë²ˆ í˜¸ì¶œ(ì´ì¤‘ Release), ì‹¤íŒ¨ ì‹œ ì´ˆê¸°í™” ì•ˆ ëœ í¬ì¸í„°ì— Release
     //{
     //    ID3D12Debug* debugController;
     //    if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
-    //        debugController->EnableDebugLayer();  // µğ¹ö±× ·¹ÀÌ¾î È°¼ºÈ­
+    //        debugController->EnableDebugLayer();  // ë””ë²„ê·¸ ë ˆì´ì–´ í™œì„±í™”
     //        debugController->Release();
     //    }
     //    if (debugController != nullptr) debugController->Release();
-    //} // ¸Ş¸ğ¸® ´©¼ö µğ¹ö±ë Ã¼Å©¿ë ÄÚµå
+    //} // ë©”ëª¨ë¦¬ ëˆ„ìˆ˜ ë””ë²„ê¹… ì²´í¬ìš© ì½”ë“œ
     {
         Microsoft::WRL::ComPtr<ID3D12Debug> debugController;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController))))
-            debugController->EnableDebugLayer();  // µğ¹ö±× ·¹ÀÌ¾î È°¼ºÈ­. ½ºÄÚÇÁ¸¦ ¹ş¾î³ª¸é ComPtr°¡ Release
+            debugController->EnableDebugLayer();  // ë””ë²„ê·¸ ë ˆì´ì–´ í™œì„±í™”. ìŠ¤ì½”í”„ë¥¼ ë²—ì–´ë‚˜ë©´ ComPtrê°€ Release
     }
 #endif
 
@@ -150,7 +150,7 @@ void CGraphic_Dev::CreateSwapChain()
     OutputDebugStringW(s_bAllowTearing ? L"[SwapChain] Tearing supported" : L"[SwapChain] Tearing NOT supported");
 #endif
 
-    // Âü°í: ½º¿Ò Ã¼ÀÎÀº Å¥¸¦ ÀÌ¿ëÇØ¼­ ÇÃ·¯½Ã¸¦ ¼öÇàÇÕ´Ï´Ù.
+    // ì°¸ê³ : ìŠ¤ì™‘ ì²´ì¸ì€ íë¥¼ ì´ìš©í•´ì„œ í”ŒëŸ¬ì‹œë¥¼ ìˆ˜í–‰í•©ë‹ˆë‹¤.
     if(FAILED(m_dxgiFactory->CreateSwapChain(
         m_CommandQueue,
         &sd,
@@ -161,7 +161,7 @@ void CGraphic_Dev::CreateSwapChain()
 void CGraphic_Dev::CreateRtvAndDsvDescriptorHeaps()
 {
     D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc;
-    // ¹é¹öÆÛ + ¿£Áø ¿ÀÇÁ½ºÅ©¸° RT(HDR, Bloom ÇÎÆş ...) Ä­. Engine_Config.h Âü°í
+    // ë°±ë²„í¼ + ì—”ì§„ ì˜¤í”„ìŠ¤í¬ë¦° RT(HDR, Bloom í•‘í ...) ì¹¸. Engine_Config.h ì°¸ê³ 
     rtvHeapDesc.NumDescriptors = SwapChainBufferCount + RTV_ENGINE_RESERVED;
     rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     rtvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
@@ -171,7 +171,7 @@ void CGraphic_Dev::CreateRtvAndDsvDescriptorHeaps()
         MSG_BOX("Failed to Create : RTVDescriptorHeap");
 
     D3D12_DESCRIPTOR_HEAP_DESC dsvHeapDesc;
-    dsvHeapDesc.NumDescriptors = 2;
+    dsvHeapDesc.NumDescriptors = 1 + SHADOW_CASCADE_COUNT;    // 0 ë©”ì¸ ê¹Šì´, 1~ ê·¸ë¦¼ì ìºìŠ¤ì¼€ì´ë“œ (8ì£¼ì°¨ CSM)
     dsvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
     dsvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
     dsvHeapDesc.NodeMask = 0;
@@ -207,13 +207,13 @@ void CGraphic_Dev::OnResize()
     if (FAILED(m_CommandList->Reset(m_CommandListAlloc, nullptr)))
         MSG_BOX("Failed to Reset CommandList");
 
-    // ´Ù½Ã »ı¼ºÇÏ±â Àü¿¡ ÀÌÀü¿¡ »ı¼ºµÈ ¸®¼Ò½ºµéÀ» ÇØÁ¦ÇÕ´Ï´Ù.
+    // ë‹¤ì‹œ ìƒì„±í•˜ê¸° ì „ì— ì´ì „ì— ìƒì„±ëœ ë¦¬ì†ŒìŠ¤ë“¤ì„ í•´ì œí•©ë‹ˆë‹¤.
     for (int i = 0; i < SwapChainBufferCount; ++i)
         Safe_Release(m_SwapChainBuffer[i]);
 
     Safe_Release(m_DepthStencilBuffer);
 
-    // ½º¿ÒÃ¼ÀÎÀÇ Å©±â¸¦ º¯°æÇÕ´Ï´Ù.
+    // ìŠ¤ì™‘ì²´ì¸ì˜ í¬ê¸°ë¥¼ ë³€ê²½í•©ë‹ˆë‹¤.
     if (FAILED((m_SwapChain->ResizeBuffers(
         SwapChainBufferCount,
         m_ClientWidth, m_ClientHeight,
@@ -232,7 +232,7 @@ void CGraphic_Dev::OnResize()
         rtvHeapHandle.Offset(1, m_RtvDescriptorSize);
     }
 
-    // µª½º/½ºÅÙ½Ç ¹öÆÛ¿Í ºä¸¦ »ı¼ºÇÕ´Ï´Ù.
+    // ëìŠ¤/ìŠ¤í…ì‹¤ ë²„í¼ì™€ ë·°ë¥¼ ìƒì„±í•©ë‹ˆë‹¤.
     D3D12_RESOURCE_DESC depthStencilDesc;
     depthStencilDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     depthStencilDesc.Alignment = 0;
@@ -241,11 +241,11 @@ void CGraphic_Dev::OnResize()
     depthStencilDesc.DepthOrArraySize = 1;
     depthStencilDesc.MipLevels = 1;
 
-    // ¼öÁ¤ 2016³â 11¿ù 12ÀÏ: SSAO´Â µª½º ¹öÆÛ¸¦ ÀĞ±â À§ÇØ SRV°¡ ÇÊ¿äÇÏ´Ù.
-    // ±×·¯¹Ç·Î µ¿ÀÏÇÑ ¸®¼Ò½º¿¡ µÎ °³ÀÇ ºä¸¦ »ı¼ºÇØ¾ß ÇÑ´Ù.
-    //  1. SRV Æ÷¸ä: DXGI_FORMAT_R24_UNORM_X8_TYPELESS
-    //  2. DSV Æ÷¸ä: DXGI_FORMAT_D24_UNORM_S8_UINT
-    // ±×·¯¹Ç·Î µª½º/½ºÅÙ½ÇÀ» »ı¼ºÇÒ ¶§ Å¸ÀÔ ¾ø´Â Æ÷¸äÀ» »ç¿ëÇÑ´Ù.
+    // ìˆ˜ì • 2016ë…„ 11ì›” 12ì¼: SSAOëŠ” ëìŠ¤ ë²„í¼ë¥¼ ì½ê¸° ìœ„í•´ SRVê°€ í•„ìš”í•˜ë‹¤.
+    // ê·¸ëŸ¬ë¯€ë¡œ ë™ì¼í•œ ë¦¬ì†ŒìŠ¤ì— ë‘ ê°œì˜ ë·°ë¥¼ ìƒì„±í•´ì•¼ í•œë‹¤.
+    //  1. SRV í¬ë©§: DXGI_FORMAT_R24_UNORM_X8_TYPELESS
+    //  2. DSV í¬ë©§: DXGI_FORMAT_D24_UNORM_S8_UINT
+    // ê·¸ëŸ¬ë¯€ë¡œ ëìŠ¤/ìŠ¤í…ì‹¤ì„ ìƒì„±í•  ë•Œ íƒ€ì… ì—†ëŠ” í¬ë©§ì„ ì‚¬ìš©í•œë‹¤.
     depthStencilDesc.Format = DXGI_FORMAT_R24G8_TYPELESS;
 
     depthStencilDesc.SampleDesc.Count = m4xMsaaState ? 4 : 1;
@@ -266,7 +266,7 @@ void CGraphic_Dev::OnResize()
         IID_PPV_ARGS(&m_DepthStencilBuffer))))
         MSG_BOX("Failed to Create : DSView");
 
-    // ¸®¼Ò½ºÀÇ Æ÷¸äÀ» »ç¿ëÇÏ¿© ¹Ó¸Ê 0¿¡ ÇØ´çÇÏ´Â µğ½ºÅ©¸³ÅÍ¸¦ »ı¼ºÇÑ´Ù.
+    // ë¦¬ì†ŒìŠ¤ì˜ í¬ë©§ì„ ì‚¬ìš©í•˜ì—¬ ë°‰ë§µ 0ì— í•´ë‹¹í•˜ëŠ” ë””ìŠ¤í¬ë¦½í„°ë¥¼ ìƒì„±í•œë‹¤.
     D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc;
     dsvDesc.Flags = D3D12_DSV_FLAG_NONE;
     dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
@@ -274,18 +274,18 @@ void CGraphic_Dev::OnResize()
     dsvDesc.Texture2D.MipSlice = 0;
     m_Device->CreateDepthStencilView(m_DepthStencilBuffer, &dsvDesc, DepthStencilView());
 
-    // ¸®¼Ò½º¸¦ ÃÊ±â »óÅÂ¿¡¼­ µª½º ¹öÆÛ·Î »ç¿ëÇÒ ¼ö ÀÖ´Â »óÅÂ·Î º¯°æÇÑ´Ù.
+    // ë¦¬ì†ŒìŠ¤ë¥¼ ì´ˆê¸° ìƒíƒœì—ì„œ ëìŠ¤ ë²„í¼ë¡œ ì‚¬ìš©í•  ìˆ˜ ìˆëŠ” ìƒíƒœë¡œ ë³€ê²½í•œë‹¤.
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_DepthStencilBuffer,
         D3D12_RESOURCE_STATE_COMMON,
         D3D12_RESOURCE_STATE_DEPTH_WRITE));
 
-    // Å©±â º¯°æÀ» À§ÇÑ ¸í·ÉµéÀ» ½ÇÇà½ÃÅ²´Ù.
+    // í¬ê¸° ë³€ê²½ì„ ìœ„í•œ ëª…ë ¹ë“¤ì„ ì‹¤í–‰ì‹œí‚¨ë‹¤.
     if (FAILED(m_CommandList->Close()))
         MSG_BOX("Failed to Close : CommandList");
     ID3D12CommandList* cmdLists[] = { m_CommandList };
     m_CommandQueue->ExecuteCommandLists(_countof(cmdLists), cmdLists);
 
-    // ºäÆ÷Æ®¸¦ ¾÷µ¥ÀÌÆ®ÇÑ´Ù.
+    // ë·°í¬íŠ¸ë¥¼ ì—…ë°ì´íŠ¸í•œë‹¤.
     m_ScreenViewport.TopLeftX = 0;
     m_ScreenViewport.TopLeftY = 0;
     m_ScreenViewport.Width = static_cast<float>(m_ClientWidth);
@@ -378,7 +378,7 @@ void CGraphic_Dev::LogOutputDisplayModes(IDXGIOutput* output, DXGI_FORMAT format
     UINT count = 0;
     UINT flags = 0;
 
-    // µğ½ºÇÃ·¹ÀÌ ¸ğµåÀÇ °³¼ö¸¦ ¾ò±âÀ§ÇØ nullptr°ú ÇÔ²² È£ÃâÇÕ´Ï´Ù.
+    // ë””ìŠ¤í”Œë ˆì´ ëª¨ë“œì˜ ê°œìˆ˜ë¥¼ ì–»ê¸°ìœ„í•´ nullptrê³¼ í•¨ê»˜ í˜¸ì¶œí•©ë‹ˆë‹¤.
     output->GetDisplayModeList(format, flags, &count, nullptr);
 
     std::vector<DXGI_MODE_DESC> modeList(count);
@@ -400,40 +400,40 @@ void CGraphic_Dev::LogOutputDisplayModes(IDXGIOutput* output, DXGI_FORMAT format
 
 void CGraphic_Dev::Set_BackBuffer_and_DSV(bool clearDepth)
 {
-    // ¸®¼Ò½ºÀÇ »óÅÂ¸¦ ·»´õ¸µÀ» ÇÒ ¼ö ÀÖµµ·Ï º¯°æÇÕ´Ï´Ù.
+    // ë¦¬ì†ŒìŠ¤ì˜ ìƒíƒœë¥¼ ë Œë”ë§ì„ í•  ìˆ˜ ìˆë„ë¡ ë³€ê²½í•©ë‹ˆë‹¤.
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(CurrentBackBuffer(),
         D3D12_RESOURCE_STATE_PRESENT,
         D3D12_RESOURCE_STATE_RENDER_TARGET));
 
-    // ºäÆ÷Æ®¿Í ½ÃÁ®¸¦ ¼³Á¤ÇÑ´Ù. Ä¿¸Çµå ¸®½ºÆ®°¡ ¸®¼ÂµÇ°í ³ª¼­ ¼³Á¤ÇØ¾ß¸¸ ÇÕ´Ï´Ù.
+    // ë·°í¬íŠ¸ì™€ ì‹œì ¸ë¥¼ ì„¤ì •í•œë‹¤. ì»¤ë§¨ë“œ ë¦¬ìŠ¤íŠ¸ê°€ ë¦¬ì…‹ë˜ê³  ë‚˜ì„œ ì„¤ì •í•´ì•¼ë§Œ í•©ë‹ˆë‹¤.
     m_CommandList->RSSetViewports(1, &m_ScreenViewport);
     m_CommandList->RSSetScissorRects(1, &m_ScissorRect);
 
-    // ¹é ¹öÆÛ¿Í µª½º ¹öÆÛ¸¦ Å¬¸®¾î ÇÕ´Ï´Ù.
+    // ë°± ë²„í¼ì™€ ëìŠ¤ ë²„í¼ë¥¼ í´ë¦¬ì–´ í•©ë‹ˆë‹¤.
     m_CommandList->ClearRenderTargetView(CurrentBackBufferView(), Colors::LightSteelBlue, 0, nullptr);
     if (clearDepth)
         m_CommandList->ClearDepthStencilView(DepthStencilView(), D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
 
-    // ¾îµğ¿¡ ·»´õ¸µÀ» ÇÒÁö ¼³Á¤ÇÕ´Ï´Ù.
+    // ì–´ë””ì— ë Œë”ë§ì„ í• ì§€ ì„¤ì •í•©ë‹ˆë‹¤.
     m_CommandList->OMSetRenderTargets(1, &CurrentBackBufferView(), true, &DepthStencilView());
 }
 
 void CGraphic_Dev::Present()
 {
-    // ¸®¼Ò½ºÀÇ »óÅÂ¸¦ Ãâ·ÂÇÒ ¼ö ÀÖµµ·Ï º¯°æÇÕ´Ï´Ù.
+    // ë¦¬ì†ŒìŠ¤ì˜ ìƒíƒœë¥¼ ì¶œë ¥í•  ìˆ˜ ìˆë„ë¡ ë³€ê²½í•©ë‹ˆë‹¤.
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(CurrentBackBuffer(),
         D3D12_RESOURCE_STATE_RENDER_TARGET,
         D3D12_RESOURCE_STATE_PRESENT));
 
-    // Ä¿¸Çµå ±â·ÏÀ» Á¾·áÇÕ´Ï´Ù.
+    // ì»¤ë§¨ë“œ ê¸°ë¡ì„ ì¢…ë£Œí•©ë‹ˆë‹¤.
     m_CommandList->Close();
 
-    // Ä¿¸Çµå ¸®½ºÆ®ÀÇ ½ÇÇàÀ» À§ÇØ Å¥¿¡ Á¦ÃâÇÕ´Ï´Ù.
+    // ì»¤ë§¨ë“œ ë¦¬ìŠ¤íŠ¸ì˜ ì‹¤í–‰ì„ ìœ„í•´ íì— ì œì¶œí•©ë‹ˆë‹¤.
     ID3D12CommandList* cmdLists[] = { m_CommandList };
     m_CommandQueue->ExecuteCommandLists(1, cmdLists);
 
-    // ¹é ¹öÆÛ¿Í ÇÁ·ĞÆ® ¹öÆÛ¸¦ ±³Ã¼ÇÕ´Ï´Ù.
-    // ALLOW_TEARINGÀº Ã¢ ¸ğµå¿¡¼­¸¸ ¾µ ¼ö ÀÖ´Ù. ÀüÃ¼ È­¸é(exclusive)¿¡¼­ ³Ñ±â¸é Present°¡ ½ÇÆĞÇÑ´Ù.
+    // ë°± ë²„í¼ì™€ í”„ë¡ íŠ¸ ë²„í¼ë¥¼ êµì²´í•©ë‹ˆë‹¤.
+    // ALLOW_TEARINGì€ ì°½ ëª¨ë“œì—ì„œë§Œ ì“¸ ìˆ˜ ìˆë‹¤. ì „ì²´ í™”ë©´(exclusive)ì—ì„œ ë„˜ê¸°ë©´ Presentê°€ ì‹¤íŒ¨í•œë‹¤.
     UINT presentFlags = 0;
     if (s_bAllowTearing)
     {
@@ -463,9 +463,9 @@ void CGraphic_Dev::Free()
     Safe_Release(m_CommandQueue);
 
 #if defined(_DEBUG)
-    // Device¸¦ ³õ±â Á÷Àü¿¡ ¾ÆÁ÷ »ì¾Æ ÀÖ´Â D3D °´Ã¼¸¦ Á¾·ùº°·Î Ãâ·ÂÇÑ´Ù.
-    // ÇÁ·Î¼¼½º Á¾·á ½ÃÀÇ ÀÚµ¿ º¸°í(simple reporting)´Â ÁÖ¼Ò¸¸ ³ª¿Í¼­ ¿øÀÎÀ» Ã£±â ¾î·Æ´Ù.
-    // ¿©±â¼­ Device ÀÚ½ÅÀº Ç×»ó º¸ÀÎ´Ù(m_Device + ÀÌ QueryInterface ÂüÁ¶). ±× ¿ÜÀÇ °´Ã¼°¡ ´©¼ö ÈÄº¸´Ù
+    // Deviceë¥¼ ë†“ê¸° ì§ì „ì— ì•„ì§ ì‚´ì•„ ìˆëŠ” D3D ê°ì²´ë¥¼ ì¢…ë¥˜ë³„ë¡œ ì¶œë ¥í•œë‹¤.
+    // í”„ë¡œì„¸ìŠ¤ ì¢…ë£Œ ì‹œì˜ ìë™ ë³´ê³ (simple reporting)ëŠ” ì£¼ì†Œë§Œ ë‚˜ì™€ì„œ ì›ì¸ì„ ì°¾ê¸° ì–´ë µë‹¤.
+    // ì—¬ê¸°ì„œ Device ìì‹ ì€ í•­ìƒ ë³´ì¸ë‹¤(m_Device + ì´ QueryInterface ì°¸ì¡°). ê·¸ ì™¸ì˜ ê°ì²´ê°€ ëˆ„ìˆ˜ í›„ë³´ë‹¤
     {
         Microsoft::WRL::ComPtr<ID3D12DebugDevice> debugDevice;
         if (m_Device && SUCCEEDED(m_Device->QueryInterface(IID_PPV_ARGS(&debugDevice))))

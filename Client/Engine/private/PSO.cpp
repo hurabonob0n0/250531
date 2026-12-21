@@ -1,4 +1,4 @@
-#include "PSO.h"
+ï»¿#include "PSO.h"
 #include "Shader.h"
 #include "GameInstance.h"
 
@@ -17,10 +17,10 @@ CPSO::CPSO()
     m_PsoDesc.SampleDesc.Quality = 0;
     m_PsoDesc.DSVFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
 
-    //Todo : ³ªÁß¿¡ µğÆÛµå ¼ÎÀÌµù or Blending ÇØ¾ß ÇÏ¸é ¼³Á¤ÇØÁà¾ß ÇÔ.
+    //Todo : ë‚˜ì¤‘ì— ë””í¼ë“œ ì…°ì´ë”© or Blending í•´ì•¼ í•˜ë©´ ì„¤ì •í•´ì¤˜ì•¼ í•¨.
 
-    //Todo : ÁøÂ¥ ³ªÁß¿¡ ±¸Á¶±îÁö ±ò²ûÇÏ°Ô ¸ÂÃß°í ½ÍÀ¸¸é SetVS´Â ³»°¡ ¸¸µç Å¬·¡½º¸¦ ÁÖ°í SetRS´Â ID3DÅ¬·¡½º¸¦ »ç¿ëÇÏ´Âµ¥ ¸ÂÃçÁÖ±â
-    //-----------¾Æ·¡´Â Âü°í-----------------------
+    //Todo : ì§„ì§œ ë‚˜ì¤‘ì— êµ¬ì¡°ê¹Œì§€ ê¹”ë”í•˜ê²Œ ë§ì¶”ê³  ì‹¶ìœ¼ë©´ SetVSëŠ” ë‚´ê°€ ë§Œë“  í´ë˜ìŠ¤ë¥¼ ì£¼ê³  SetRSëŠ” ID3Dí´ë˜ìŠ¤ë¥¼ ì‚¬ìš©í•˜ëŠ”ë° ë§ì¶°ì£¼ê¸°
+    //-----------ì•„ë˜ëŠ” ì°¸ê³ -----------------------
     /*1. CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT)
     FillMode = D3D12_FILL_MODE_SOLID;
     CullMode = D3D12_CULL_MODE_BACK;
@@ -100,16 +100,16 @@ CPSO* CPSO::SetForSkyBox() {
 
     CD3DX12_DEPTH_STENCIL_DESC depthStencilDesc(D3D12_DEFAULT);
 
-    // ±íÀÌ Å×½ºÆ®´Â ÇÏµÇ...
+    // ê¹Šì´ í…ŒìŠ¤íŠ¸ëŠ” í•˜ë˜...
     depthStencilDesc.DepthEnable = TRUE;
 
-    // ±íÀÌ **¾²±â¸¸ ²û**
+    // ê¹Šì´ **ì“°ê¸°ë§Œ ë”**
     depthStencilDesc.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
 
-    // ºñ±³ ÇÔ¼ö´Â ±×´ë·Î LESS_EQUAL
+    // ë¹„êµ í•¨ìˆ˜ëŠ” ê·¸ëŒ€ë¡œ LESS_EQUAL
     depthStencilDesc.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
 
-    // (½ºÅÙ½ÇÀº ¾È ¾´´Ù°í °¡Á¤)
+    // (ìŠ¤í…ì‹¤ì€ ì•ˆ ì“´ë‹¤ê³  ê°€ì •)
     depthStencilDesc.StencilEnable = FALSE;
 
     m_PsoDesc.DepthStencilState = depthStencilDesc;
@@ -131,10 +131,15 @@ CPSO* CPSO::setForBlending()
 
 CPSO* CPSO::setForShadow()
 {
-    m_PsoDesc.RasterizerState.DepthBias = 10000;
-    //m_PsoDesc.RasterizerState.DepthBias = 0;
-    m_PsoDesc.RasterizerState.DepthBiasClamp = 10.0f;
-    m_PsoDesc.RasterizerState.SlopeScaledDepthBias = 1.0f;
+    /* 8ì£¼ì°¨ CSM: ìºìŠ¤ì¼€ì´ë“œë§ˆë‹¤ ê¹Šì´ ë²”ìœ„(2r + 300m)ê°€ ë‹¬ë¼ ê³ ì • bias ì˜ ì›”ë“œ í¬ê¸°ë„ ë‹¬ë¼ì§„ë‹¤
+       (D24 ì—ì„œ 1 = ë²”ìœ„ / 2^24 â†’ 1000 ì´ë©´ ìºìŠ¤ì¼€ì´ë“œ 0 ì•½ 2cm, 2 ì•½ 5cm).
+       ê¸°ìš¸ê¸° bias(SlopeScaled)ëŠ” ê·¸ë¦¼ìë§µ í…ì…€ í•˜ë‚˜ì—ì„œ ê¹Šì´ê°€ ë³€í•˜ëŠ” ë§Œí¼ì´ë¼ ìºìŠ¤ì¼€ì´ë“œ í…ì…€ í¬ê¸°ë¥¼ ì €ì ˆë¡œ ë”°ë¼ê°„ë‹¤.
+       PCF ê°€ ì´ì›ƒ í…ì…€(Â±1)ì„ ë³´ë‹ˆ 2.0. ë‚˜ë¨¸ì§€ëŠ” ë°›ëŠ” ìª½ ë…¸ë©€ ì˜¤í”„ì…‹(Common.hlsl CalcShadowCSM)ì´ ë§¡ëŠ”ë‹¤.
+       Clamp ëŠ” ë¹›ê³¼ ê±°ì˜ í‰í–‰í•œ ë©´ì—ì„œ ê¸°ìš¸ê¸° bias ê°€ ëì—†ì´ ì»¤ì§€ëŠ” ê²ƒì„ ë§‰ëŠ”ë‹¤ (NDC ê¹Šì´ 0.002 = ìºìŠ¤ì¼€ì´ë“œ 0 ì•½ 0.7m)
+       (7ì£¼ì°¨ê¹Œì§€: DepthBias 10000, Clamp 10.0(ì‚¬ì‹¤ìƒ ì—†ìŒ), SlopeScaled 1.0 - 8192Â² í•œ ì¥ Â±200 ìƒì) */
+    m_PsoDesc.RasterizerState.DepthBias = 1000;
+    m_PsoDesc.RasterizerState.DepthBiasClamp = 0.002f;
+    m_PsoDesc.RasterizerState.SlopeScaledDepthBias = 2.0f;
     /*m_PsoDesc.RasterizerState.DepthBias = 0.f;
     m_PsoDesc.RasterizerState.DepthBiasClamp = 0.0f;
     m_PsoDesc.RasterizerState.SlopeScaledDepthBias = 0.0f;*/
@@ -176,8 +181,8 @@ CPSO* CPSO::set_Disable_Depth_Test()
     return this;
 }
 
-// PSO ÀÇ RTV Æ÷¸ËÀº ½ÇÁ¦·Î ¹ÙÀÎµùÇÑ ·»´õÅ¸°Ù Æ÷¸Ë°ú °°¾Æ¾ß ÇÑ´Ù (´Ù¸£¸é Debug Layer ¿¡·¯)
-// HDR RT ¿¡ ±×¸®´Â PSO ´Â HDR_FORMAT, ¹é¹öÆÛ¿¡ ±×¸®´Â PSO(UI, º¹»ç)´Â ±âº»°ª R8G8B8A8_UNORM
+// PSO ì˜ RTV í¬ë§·ì€ ì‹¤ì œë¡œ ë°”ì¸ë”©í•œ ë Œë”íƒ€ê²Ÿ í¬ë§·ê³¼ ê°™ì•„ì•¼ í•œë‹¤ (ë‹¤ë¥´ë©´ Debug Layer ì—ëŸ¬)
+// HDR RT ì— ê·¸ë¦¬ëŠ” PSO ëŠ” HDR_FORMAT, ë°±ë²„í¼ì— ê·¸ë¦¬ëŠ” PSO(UI, ë³µì‚¬)ëŠ” ê¸°ë³¸ê°’ R8G8B8A8_UNORM
 CPSO* CPSO::SetRTVFormat(DXGI_FORMAT format)
 {
     m_PsoDesc.NumRenderTargets = 1;
@@ -185,7 +190,7 @@ CPSO* CPSO::SetRTVFormat(DXGI_FORMAT format)
     return this;
 }
 
-// Á¤Á¡ ¹öÆÛ ¾øÀÌ VS °¡ SV_VertexID ·Î Á¤Á¡À» ¸¸µå´Â °æ¿ì (Ç®½ºÅ©¸° »ï°¢Çü)
+// ì •ì  ë²„í¼ ì—†ì´ VS ê°€ SV_VertexID ë¡œ ì •ì ì„ ë§Œë“œëŠ” ê²½ìš° (í’€ìŠ¤í¬ë¦° ì‚¼ê°í˜•)
 CPSO* CPSO::SetNoInputLayout()
 {
     m_PsoDesc.InputLayout = { nullptr, 0 };
@@ -205,8 +210,8 @@ CPSO* CPSO::SetLineTopology()
     return this;
 }
 
-// ±íÀÌ ¹öÆÛ¸¦ ¹ÙÀÎµùÇÏÁö ¾Ê´Â ÆĞ½º¿ë (Bloom bright pass / blur: Àı¹İ ÇØ»óµµ¶ó ¸ŞÀÎ DSV ¿Í Å©±âµµ ¾È ¸Â´Â´Ù)
-// DSVFormat À» UNKNOWN À¸·Î ÇØ¾ß DSV ¾øÀÌ ±×·Áµµ PSO ¿Í ¹ÙÀÎµù »óÅÂ°¡ ÀÏÄ¡ÇÑ´Ù
+// ê¹Šì´ ë²„í¼ë¥¼ ë°”ì¸ë”©í•˜ì§€ ì•ŠëŠ” íŒ¨ìŠ¤ìš© (Bloom bright pass / blur: ì ˆë°˜ í•´ìƒë„ë¼ ë©”ì¸ DSV ì™€ í¬ê¸°ë„ ì•ˆ ë§ëŠ”ë‹¤)
+// DSVFormat ì„ UNKNOWN ìœ¼ë¡œ í•´ì•¼ DSV ì—†ì´ ê·¸ë ¤ë„ PSO ì™€ ë°”ì¸ë”© ìƒíƒœê°€ ì¼ì¹˜í•œë‹¤
 CPSO* CPSO::SetNoDepthStencil()
 {
     m_PsoDesc.DSVFormat = DXGI_FORMAT_UNKNOWN;
@@ -215,8 +220,8 @@ CPSO* CPSO::SetNoDepthStencil()
     return this;
 }
 
-// ¿©·¯ ·»´õÅ¸°Ù¿¡ µ¿½Ã¿¡ ¾²´Â PSO (MRT). Deferred G-Buffer ÆĞ½º°¡ 4Àå¿¡ ÇÑ ¹ø¿¡ ¾´´Ù
-// PS ÀÇ SV_Target0~N ¼ø¼­ = ¿©±â formats ¼ø¼­ = OMSetRenderTargets ¿¡ ³Ñ±â´Â RTV ¼ø¼­
+// ì—¬ëŸ¬ ë Œë”íƒ€ê²Ÿì— ë™ì‹œì— ì“°ëŠ” PSO (MRT). Deferred G-Buffer íŒ¨ìŠ¤ê°€ 4ì¥ì— í•œ ë²ˆì— ì“´ë‹¤
+// PS ì˜ SV_Target0~N ìˆœì„œ = ì—¬ê¸° formats ìˆœì„œ = OMSetRenderTargets ì— ë„˜ê¸°ëŠ” RTV ìˆœì„œ
 CPSO* CPSO::SetRTVFormats(UINT count, const DXGI_FORMAT* formats)
 {
     assert(count <= D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT);
@@ -226,8 +231,8 @@ CPSO* CPSO::SetRTVFormats(UINT count, const DXGI_FORMAT* formats)
     return this;
 }
 
-// °¡»ê ºí·»µù: °á°ú = ÀÌ¹Ì ÀÖ´Â »ö + »õ »ö. Á¡±¤¿ø¸¶´Ù µû·Î ±×·Á¼­ HDR RT ¿¡ ºûÀ» ½×À» ¶§ ¾´´Ù
-// º¼·ù¸ŞÆ®¸¯ ÇÕ¼º: °á°ú = ¿¬±â°¡ »ê¶õÇÑ ºû + µÚÀÇ ¾À x Åõ°úÀ². ¼ÎÀÌ´õ°¡ a ¿¡ 'ºÒÅõ¸íµµ'°¡ ¾Æ´Ï¶ó 'Åõ°úÀ²'À» ¾²¹Ç·Î DestBlend = SRC_ALPHA
+// ê°€ì‚° ë¸”ë Œë”©: ê²°ê³¼ = ì´ë¯¸ ìˆëŠ” ìƒ‰ + ìƒˆ ìƒ‰. ì ê´‘ì›ë§ˆë‹¤ ë”°ë¡œ ê·¸ë ¤ì„œ HDR RT ì— ë¹›ì„ ìŒ“ì„ ë•Œ ì“´ë‹¤
+// ë³¼ë¥˜ë©”íŠ¸ë¦­ í•©ì„±: ê²°ê³¼ = ì—°ê¸°ê°€ ì‚°ë€í•œ ë¹› + ë’¤ì˜ ì”¬ x íˆ¬ê³¼ìœ¨. ì…°ì´ë”ê°€ a ì— 'ë¶ˆíˆ¬ëª…ë„'ê°€ ì•„ë‹ˆë¼ 'íˆ¬ê³¼ìœ¨'ì„ ì“°ë¯€ë¡œ DestBlend = SRC_ALPHA
 CPSO* CPSO::set_Blend_Transmittance()
 {
     D3D12_RENDER_TARGET_BLEND_DESC blenddesc{};

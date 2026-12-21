@@ -234,7 +234,7 @@ float4 PS(VertexOut pin) : SV_Target
     // 그림자: Forward 는 VS 에서 ShadowPosH 를 만들어 보간했지만, 여기서는 복원한 월드 위치에 바로 곱한다
     float3 shadowFactor = float3(1.0f, 1.0f, 1.0f);
     if (!noShadow)
-        shadowFactor[0] = CalcShadowFactor(mul(float4(posW, 1.0f), gShadowTransform));
+        shadowFactor[0] = CalcShadowCSM(posW, normalize(normalW));     // 8주차 CSM: 뷰 깊이로 캐스케이드 선택 + 노멀 오프셋
 
     if (gDebugMode == 2)
         return float4(shadowFactor[0].xxx, 1.0f);
@@ -258,6 +258,8 @@ float4 PS(VertexOut pin) : SV_Target
     }
 
     litColor.rgb += emissive;
+    if (gDebugMode == 7)    // 8주차: 캐스케이드 색 (조명 결과 위에 칠한다)
+        litColor.rgb = lerp(litColor.rgb, ShadowCascadeDebugColor(posW) * (0.35f + 0.65f * shadowFactor[0]), 0.6f);
     return float4(litColor.rgb, 1.0f);
 }
 

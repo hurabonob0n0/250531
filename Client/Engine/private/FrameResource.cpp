@@ -1,4 +1,4 @@
-#include "FrameResource.h"
+﻿#include "FrameResource.h"
 #include "GameInstance.h"
 
 CFrameResource::CFrameResource()
@@ -12,7 +12,7 @@ void CFrameResource::Initialize(ID3D12Device* device)
         IID_PPV_ARGS(&m_CmdListAlloc))))
         MSG_BOX("Failed to Create : CommandListAllocator");
 
-    m_PassCB = CUploadBuffer<PassConstants>::Create(device, 2, true);
+    m_PassCB = CUploadBuffer<PassConstants>::Create(device, PASS_CB_COUNT, true);    // 0 메인 카메라, 1~ 그림자 캐스케이드 (8주차 CSM)
     m_ObjectCB = CUploadBuffer<ObjectConstants>::Create(device, 4000, true);
     m_MaterialCB = CUploadBuffer<MaterialData>::Create(device, 1000, false);
     m_InstanceCB = CUploadBuffer<InstanceData>::Create(device, 1000, false);

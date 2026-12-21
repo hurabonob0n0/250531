@@ -185,12 +185,7 @@ float UpOpticalDepth(float3 p)
 
 float SunShadow(float3 p)
 {
-    float4 sp = mul(float4(p, 1.f), gShadowTransform);
-    sp.xyz /= sp.w;
-    float lit = 1.f;        // 그림자맵 밖 = 빛 받음
-    if (all(sp.xy > 0.f) && all(sp.xy < 1.f))
-        lit = gShadowMap.SampleCmpLevelZero(gsamShadow, sp.xy, sp.z);
-    return lit;
+    return CalcShadowCSMPoint(p);       // 8주차 CSM: 뷰 깊이로 캐스케이드를 골라 한 번 비교 (그림자맵 밖 = 빛 받음)
 }
 
 float4 PS(VertexOut pin) : SV_Target

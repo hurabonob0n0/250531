@@ -1,4 +1,5 @@
 ﻿#include "Renderer.h"
+#include "ShadowMap.h"
 #include "RenderObject.h"
 #include "GameInstance.h"
 #include "FrameResourceMgr.h"
@@ -36,7 +37,7 @@ static UINT  s_LastCullCount[2] = {};  // 상태 콘솔용: 지난 프레임 컬
 static UINT  s_LastArgCount = 0;       // 상태 콘솔용: 지난 프레임 간접 인자 수
 static bool  ShowCullSpheres = false;  // Z : 컬링 경계 구 보기 (메인 패스 기준, 초록 = 그려짐 / 빨강 = 잘림)
 static bool  FreezeCulling = false;    // Q : 컬링 카메라 고정 (고정한 순간의 카메라·그림자 절두체로 계속 컬링 → 카메라를 옮겨 잘린 것을 밖에서 본다)
-static _float4x4 FrozenViewProj[2];    // [IPASS_SHADOW], [IPASS_MAIN] 고정한 ViewProj
+static _float4x4 FrozenViewProj[CULL_PASS_COUNT];    // 패스별 고정한 ViewProj (8주차: 캐스케이드 3 + 메인)
 static bool  GpuCulling = true;        // C : GPU 절두체 컬링 켜기/끄기 (끄면 CS 가 검사 없이 전부 '보임'으로 쓴다. 전/후 측정용)
 static bool  HideUI = false;           // F9 : UI(조준선, 체력바, 나침반) 숨기기. 스크린샷·영상 촬영용
 static int   SmokeView = 0;            // F6 : 연막 보기 (0 보통, 1 복셀만 = 플러드 필 결과, 2 끔)
@@ -295,6 +296,12 @@ static _uint MaskRank(_uint mask)
 {
     return mask == CRenderer::PASS_MAIN ? 0u : (mask == CRenderer::PASS_ALL ? 1u : 2u);
 }
+// 8주차 CSM: 컬링 패스 p 가 보는 인스턴스 비트. 캐스케이드 패스는 모두 그림자 비트, 마지막이 메인
+static_assert(CRenderer::IPASS_END == CULL_PASS_COUNT, "Renderer.h INSTANCE_PASS 와 Engine_Config.h CULL_PASS_COUNT(캐스케이드 + 1)가 달라짐");
+static _uint PassBit(int p)
+{
+    return (p == CRenderer::IPASS_MAIN) ? CRenderer::PASS_MAIN : CRenderer::PASS_SHADOW;
+}
 template<class T> static bool SameDraw(const T& a, const T& b)
 {
     return a.Pipeline == b.Pipeline && a.VBKey == b.VBKey && a.IBKey == b.IBKey
@@ -324,7 +331,6 @@ template<class T>
 static void Make_IndirectLists(const vector<T>& sorted, UINT objectFirst, const UINT (&visibleBase)[CRenderer::IPASS_END],
     ARG_LISTS& args, SOURCE_LISTS& sources)
 {
-    const _uint passBits[CRenderer::IPASS_END] = { CRenderer::PASS_SHADOW, CRenderer::PASS_MAIN };
     size_t runStart = 0;
     for (size_t i = 0; i < sorted.size(); ++i)
     {
@@ -338,7 +344,7 @@ static void Make_IndirectLists(const vector<T>& sorted, UINT objectFirst, const 
             size_t first = SIZE_MAX, count = 0;
             for (size_t k = runStart; k <= i; ++k)
             {
-                if ((sorted[k].PassMask & passBits[p]) == 0)
+                if ((sorted[k].PassMask & PassBit(p)) == 0)
                     continue;
                 if (first == SIZE_MAX)
                     first = k;
@@ -418,8 +424,9 @@ void CRenderer::Build_IndirectDraws()
     //     C 키로 컬링을 꺼도 CS 는 돈다: 검사만 건너뛰고 전부 '보임'
     ARG_LISTS args;
     SOURCE_LISTS sources;
-    const _uint passBits[IPASS_END] = { PASS_SHADOW, PASS_MAIN };
-    const UINT visibleBase[IPASS_END] = { 0u, static_cast<UINT>(MAX_OBJECT_DATA) };
+    UINT visibleBase[IPASS_END];
+    for (int p = 0; p < IPASS_END; ++p)
+        visibleBase[p] = static_cast<UINT>(p * MAX_OBJECT_DATA);
     Make_IndirectLists(m_SubmittedInstances, static_cast<UINT>(objectBase), visibleBase, args, sources);
 
     size_t argTotal = 0, cullTotal = 0;
@@ -459,7 +466,7 @@ void CRenderer::Build_IndirectDraws()
                 const ARG_SOURCE& src = sources[p][ip][a];
                 for (size_t k = src.First, n = 0; n < src.Count; ++k)
                 {
-                    if ((m_SubmittedInstances[k].PassMask & passBits[p]) == 0)
+                    if ((m_SubmittedInstances[k].PassMask & PassBit(p)) == 0)
                         continue;       // 마스크 정렬 덕에 구간 안에는 이 패스 것만 있지만, 혹시 모를 경우를 위해 건너뛴다
                     CullInstance ci{};
                     ci.WorldSphere = m_SubmittedInstances[k].WorldSphere;
@@ -478,7 +485,9 @@ void CRenderer::Build_IndirectDraws()
 
     m_ArgTotal.First = argFirst;
     m_ArgTotal.Count = static_cast<_uint>(argTotal);
-    s_LastCullCount[0] = m_CullRanges[IPASS_SHADOW].Count;
+    s_LastCullCount[0] = 0;
+    for (int p = 0; p < IPASS_MAIN; ++p)
+        s_LastCullCount[0] += m_CullRanges[p].Count;     // 캐스케이드 3패스 합
     s_LastCullCount[1] = m_CullRanges[IPASS_MAIN].Count;
     s_LastArgCount = m_ArgTotal.Count;
     m_SubmittedInstances.clear();
@@ -508,7 +517,9 @@ void CRenderer::Build_StaticDraws()
 
     ARG_LISTS args;
     SOURCE_LISTS sources;
-    const UINT visibleBase[IPASS_END] = { static_cast<UINT>(STATIC_VISIBLE_BASE), static_cast<UINT>(STATIC_VISIBLE_BASE + MAX_STATIC_OBJECTS) };
+    UINT visibleBase[IPASS_END];
+    for (int p = 0; p < IPASS_END; ++p)
+        visibleBase[p] = static_cast<UINT>(STATIC_VISIBLE_BASE + p * MAX_STATIC_OBJECTS);
     Make_IndirectLists(m_StaticInstances, 0u, visibleBase, args, sources);
 
     size_t argTotal = 0, cullTotal = 0;
@@ -558,7 +569,6 @@ void CRenderer::Build_StaticDraws()
         pObjects[i] = m_StaticInstances[i].Data;
 
     // (2) 인자 템플릿과 컬링 입력: (패스, 종류) 순서로 이어 붙인다 (패스마다 연속 → 디스패치 한 번)
-    const _uint passBits[IPASS_END] = { PASS_SHADOW, PASS_MAIN };
     CullInstance* pCull = reinterpret_cast<CullInstance*>(pStaging + m_StaticObjectBytes);
     _uint argCursor = 0, cullCursor = 0;
     for (int p = 0; p < IPASS_END; ++p)
@@ -579,7 +589,7 @@ void CRenderer::Build_StaticDraws()
                 const ARG_SOURCE& src = sources[p][ip][a];
                 for (size_t k = src.First, n = 0; n < src.Count; ++k)
                 {
-                    if ((m_StaticInstances[k].PassMask & passBits[p]) == 0)
+                    if ((m_StaticInstances[k].PassMask & PassBit(p)) == 0)
                         continue;
                     CullInstance ci{};
                     ci.WorldSphere = m_StaticInstances[k].WorldSphere;
@@ -603,7 +613,7 @@ void CRenderer::Build_StaticDraws()
 
     wchar_t msg[160];
     swprintf_s(msg, L"[Renderer] static objects rebuilt: %zu instances, %u args, cull shadow %u + main %u\n",
-        m_StaticInstances.size(), m_StaticArgCount, m_StaticCullRanges[IPASS_SHADOW].Count, m_StaticCullRanges[IPASS_MAIN].Count);
+        m_StaticInstances.size(), m_StaticArgCount, m_StaticCullRanges[IPASS_SHADOW0].Count * SHADOW_CASCADE_COUNT, m_StaticCullRanges[IPASS_MAIN].Count);
     OutputDebugStringW(msg);
 }
 
@@ -698,7 +708,8 @@ void CRenderer::Dispatch_Culling()
         for (int p = 0; p < IPASS_END; ++p)
         {
             CULL_CONSTANTS& cc = passConstants[p];
-            _matrix VP = (p == IPASS_SHADOW) ? m_GameInstance->Get_ShadowViewProj() : m_GameInstance->Get_CameraViewProj();
+            _matrix VP = (p == IPASS_MAIN) ? m_GameInstance->Get_CameraViewProj()
+                : m_GameInstance->m_ShadowMap->Get_CascadeViewProj(p - IPASS_SHADOW0);     // 8주차: 캐스케이드마다 그 직교 상자로
             if (FreezeCulling)
                 VP = XMLoadFloat4x4(&FrozenViewProj[p]);    // Q 키: 고정한 절두체로 컬링
             const _matrix T = XMMatrixTranspose(VP);    // T.r[j] = VP 의 j 번째 열
@@ -826,6 +837,7 @@ void CRenderer::Render()
 {
     LARGE_INTEGER renderBegin;
     QueryPerformanceCounter(&renderBegin);      // [측정] Render 기록 시간
+    Handle_ShadowKeys();        // 8주차: 그림자맵을 새로 만들 수 있어서 커맨드를 기록하기 전에
     if (m_StaticDirty)
         Build_StaticDraws();    // 6주차: 정적 오브젝트가 등록·삭제된 프레임에만 (GPU 대기). 측정 구간 밖
     LARGE_INTEGER buildBegin, buildEnd;
@@ -851,30 +863,38 @@ void CRenderer::Render()
     Begin_GpuTimer(GT_SHADOW);
     m_GameInstance->Set_DescriptorHeap();
     m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("DefaultRS"));
-    m_GameInstance->Set_CurrentFramePBMats(1);
     m_CommandList->SetGraphicsRootDescriptorTable(5, m_GameInstance->Get_TextureTableGpuHandle());	// gTextureMaps[0] = 힙 SRV_ENGINE_RESERVED 칸
     //m_GameInstance->Set_ViewPort_and_ScissorRect();
-    m_CommandList->RSSetViewports(1, &m_GameInstance->m_ShadowMap->mViewport);
-    m_CommandList->RSSetScissorRects(1, &m_GameInstance->m_ShadowMap->mScissorRect);
-    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_GameInstance->m_ShadowMap->m_Resource,
-        D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_STATE_DEPTH_WRITE));
-    m_CommandList->ClearDepthStencilView(m_GameInstance->m_ShadowMap->mhCpuDsv,
-        D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
-    m_CommandList->OMSetRenderTargets(0, nullptr, false, &m_GameInstance->m_ShadowMap->mhCpuDsv);
+    CShadowMap* pShadow = m_GameInstance->m_ShadowMap;
+    m_CommandList->RSSetViewports(1, &pShadow->mViewport);
+    m_CommandList->RSSetScissorRects(1, &pShadow->mScissorRect);
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pShadow->m_Resource,
+        D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_STATE_DEPTH_WRITE));     // 배열 전체 (모든 캐스케이드)
     // slot 10 본 팔레트: 캐릭터가 Render() 에서 자기 구간 주소로 바꿔 건다. 여기서는 비어 있지 않게 버퍼 시작만 걸어 둔다
     m_CommandList->SetGraphicsRootShaderResourceView(10, m_GameInstance->Get_Current_FrameResource()->Get_BonePaletteAddress(0));
     Bind_TrackRig();
     Bind_ObjectBuffer();
     m_GameInstance->Set_ShadowPass(true);
-    Render_NonBlend();
-    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowSkinnedPSO"));   // 스키닝 캐릭터도 그림자를 드리운다
-    Render_Skinned();
-    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowInstancedPSO")); // 오브젝트 버퍼 + ExecuteIndirect (나무, 탱크, 지형)
-    Render_Instanced(IP_DEFAULT, IPASS_SHADOW);
-    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowInstancedSkinnedPSO")); // 캐릭터
-    Render_Instanced(IP_SKINNED, IPASS_SHADOW);
+    // 8주차 CSM: 캐스케이드마다 (배열 한 장 DSV, PassCB 1 + i 칸 = 그 캐스케이드 빛 행렬, 그 캐스케이드로 컬링한 인자)
+    for (int c = 0; c < SHADOW_CASCADE_COUNT; ++c)
+    {
+        static const wchar_t* cascadeNames[3] = { L"Shadow Cascade 0", L"Shadow Cascade 1", L"Shadow Cascade 2" };
+        CScopedGpuEvent cascadeEvent(m_CommandList, cascadeNames[c % 3]);
+        m_CommandList->ClearDepthStencilView(pShadow->mhCpuDsv[c],
+            D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
+        m_CommandList->OMSetRenderTargets(0, nullptr, false, &pShadow->mhCpuDsv[c]);
+        m_GameInstance->Set_CurrentFramePBMats(1 + c);
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowPSO"));
+        Render_NonBlend();          // PassNum 2 동안은 목록을 비우지 않아서 캐스케이드마다 다시 그릴 수 있다
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowSkinnedPSO"));   // 스키닝 캐릭터도 그림자를 드리운다
+        Render_Skinned();
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowInstancedPSO")); // 오브젝트 버퍼 + ExecuteIndirect (나무, 탱크, 지형)
+        Render_Instanced(IP_DEFAULT, static_cast<INSTANCE_PASS>(IPASS_SHADOW0 + c));
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowInstancedSkinnedPSO")); // 캐릭터
+        Render_Instanced(IP_SKINNED, static_cast<INSTANCE_PASS>(IPASS_SHADOW0 + c));
+    }
     m_GameInstance->Set_ShadowPass(false);
-    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_GameInstance->m_ShadowMap->m_Resource,
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pShadow->m_Resource,
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_GENERIC_READ));
     End_GpuTimer(GT_SHADOW);
     EndGpuEvent(m_CommandList);
@@ -1057,6 +1077,28 @@ void CRenderer::Bind_TrackRig()
     m_CommandList->SetGraphicsRootShaderResourceView(11, rig);
 }
 
+// 8주차 측정 키 (그림자 해상도 x PCF 크기 표). 커맨드 리스트를 리셋하기 전에 불러야 한다:
+// Resize 가 GPU 를 기다린 뒤 그림자맵을 지우고 새로 만드는데, 이미 기록한 커맨드가 옛 자원을 가리키면 안 되니까
+void CRenderer::Handle_ShadowKeys()
+{
+    CShadowMap* pShadow = m_GameInstance->m_ShadowMap;
+    if (m_GameInstance->Key_Down(VK_F2))        // F2: 캐스케이드 한 장 크기 1024 → 2048 → 4096 → 1024
+    {
+        const UINT size = pShadow->Get_Size();
+        pShadow->Resize(size >= 4096 ? 1024 : size * 2);
+        wchar_t msg[96];
+        swprintf_s(msg, L"[Shadow] cascade size %u x %u (x%d)\n", pShadow->Get_Size(), pShadow->Get_Size(), SHADOW_CASCADE_COUNT);
+        OutputDebugStringW(msg);
+    }
+    if (m_GameInstance->Key_Down(VK_F3))        // F3: PCF 1탭 → 3x3 → 5x5 → 7x7 → 1탭
+    {
+        pShadow->Set_PCFRadius((pShadow->Get_PCFRadius() + 1) % 4);
+        wchar_t msg[64];
+        swprintf_s(msg, L"[Shadow] PCF %d x %d\n", 2 * pShadow->Get_PCFRadius() + 1, 2 * pShadow->Get_PCFRadius() + 1);
+        OutputDebugStringW(msg);
+    }
+}
+
 // 디버그/조절 키. 프레임마다 Render() 시작에서 한 번
 void CRenderer::Handle_DebugKeys()
 {
@@ -1079,7 +1121,8 @@ void CRenderer::Handle_DebugKeys()
         FreezeCulling = !FreezeCulling;
         if (FreezeCulling)
         {
-            XMStoreFloat4x4(&FrozenViewProj[IPASS_SHADOW], m_GameInstance->Get_ShadowViewProj());
+            for (int p = IPASS_SHADOW0; p < IPASS_MAIN; ++p)
+                XMStoreFloat4x4(&FrozenViewProj[p], m_GameInstance->m_ShadowMap->Get_CascadeViewProj(p - IPASS_SHADOW0));
             XMStoreFloat4x4(&FrozenViewProj[IPASS_MAIN], m_GameInstance->Get_CameraViewProj());
         }
         OutputDebugStringW(FreezeCulling ? L"[Renderer] culling camera FROZEN\n" : L"[Renderer] culling camera follows\n");
@@ -1099,14 +1142,14 @@ void CRenderer::Handle_DebugKeys()
 
     // 오른쪽 화살표 : 디버그 보기 순환
     //   Forward  0 조명, 1 노멀, 2 그림자
-    //   Deferred 0 조명, 1 노멀, 2 그림자, 3 알베도, 4 광택(shininess), 5 발광, 6 깊이  (G-Buffer 시각화)
-    const int maxDebugMode = UseDeferred ? 6 : 2;
+    //   Deferred 0 조명, 1 노멀, 2 그림자, 3 알베도, 4 광택(shininess), 5 발광, 6 깊이  (G-Buffer 시각화), 7 CSM 캐스케이드 색
+    const int maxDebugMode = UseDeferred ? 7 : 2;
     if (m_GameInstance->Key_Down(VK_RIGHT))
     {
         DebugMode += 1;
         if (DebugMode > maxDebugMode)
             DebugMode = 0;
-        static const wchar_t* names[7] = { L"lit", L"normal", L"shadow", L"albedo", L"shininess", L"emissive", L"depth" };
+        static const wchar_t* names[8] = { L"lit", L"normal", L"shadow", L"albedo", L"shininess", L"emissive", L"depth", L"cascades" };
         wchar_t msg[64];
         swprintf_s(msg, L"[Debug] view %d = %s\n", DebugMode, names[DebugMode]);
         OutputDebugStringW(msg);
@@ -1432,7 +1475,7 @@ void CRenderer::Update_StatusConsole()
     }
 
     static const wchar_t* pathNames[RP_END] = { L"Forward", L"Deferred (풀스크린 루프: 모든 픽셀이 모든 점광원)", L"Deferred (조명 영역: 점광원마다 화면 사각형)" };
-    static const wchar_t* debugNames[7] = { L"0 조명 결과", L"1 노멀", L"2 그림자", L"3 알베도", L"4 광택", L"5 발광", L"6 깊이" };
+    static const wchar_t* debugNames[8] = { L"0 조명 결과", L"1 노멀", L"2 그림자", L"3 알베도", L"4 광택", L"5 발광", L"6 깊이", L"7 CSM 캐스케이드 (빨강 0 / 초록 1 / 파랑 2)" };
     static const wchar_t* bloomViewNames[3] = { L"최종 화면", L"bright pass 결과", L"블러 결과" };
     static const wchar_t* tonemapNames[3] = { L"없음 (saturate)", L"Reinhard", L"ACES" };
 
@@ -1459,12 +1502,19 @@ void CRenderer::Update_StatusConsole()
     swprintf_s(lines[n++], L" G-Buffer 썸네일 [H]          : %s", ShowGBufferThumbnails ? (RenderPath != RP_FORWARD ? L"켬 (알베도 | 노멀 | 광택 | 발광 | 깊이)" : L"켬 (Forward 에서는 안 보임)") : L"끔");
     swprintf_s(lines[n++], L" GPU 컬링        [C]          : %s  (검사 그림자 %u + 메인 %u 인스턴스, 간접 인자 %u개)", GpuCulling ? L"켬" : L"끔 (전부 그림)", s_LastCullCount[0], s_LastCullCount[1], s_LastArgCount);
     swprintf_s(lines[n++], L" 정적 (GPU 상주)              : %zu개 등록, 검사 그림자 %u + 메인 %u, 인자 %u개  (풀 눌림 맵 %u x %u)",
-        m_StaticInstances.size(), m_StaticCullRanges[IPASS_SHADOW].Count, m_StaticCullRanges[IPASS_MAIN].Count, m_StaticArgCount, m_TrampleWidth, m_TrampleWidth);
+        m_StaticInstances.size(), m_StaticCullRanges[IPASS_SHADOW0].Count * SHADOW_CASCADE_COUNT, m_StaticCullRanges[IPASS_MAIN].Count, m_StaticArgCount, m_TrampleWidth, m_TrampleWidth);
     swprintf_s(lines[n++], L" 경계 구 보기    [Z] / 고정 [Q] : %s / %s", ShowCullSpheres ? L"켬 (초록 그려짐, 빨강 잘림)" : L"끔", FreezeCulling ? L"컬링 카메라 고정 (노란 절두체)" : L"카메라 따라감");
     {
         static const wchar_t* smokeViewNames[3] = { L"보통", L"복셀만 (플러드 필 결과, 노이즈 없음)", L"끔" };
         swprintf_s(lines[n++], L" 연막 [E 던지기] / 보기 [F6]   : %u개 / %s  (마지막 플러드 필 %u칸, 흘러내림 %.1f m, CPU %.2f ms)",
             m_SmokeActiveCount, smokeViewNames[SmokeView], m_LastSmokeFilled, m_LastSmokeDrop, m_LastSmokeFillMs);
+    }
+    {
+        const CShadowMap* pShadow = m_GameInstance->m_ShadowMap;
+        swprintf_s(lines[n++], L" 그림자 CSM [F2 크기 / F3 PCF] : %u² x %d장, PCF %dx%d | 끝 깊이 %.0f / %.0f / %.0f m | 텍셀 %.1f / %.1f / %.1f cm",
+            pShadow->Get_Size(), SHADOW_CASCADE_COUNT, 2 * pShadow->Get_PCFRadius() + 1, 2 * pShadow->Get_PCFRadius() + 1,
+            pShadow->Get_CascadeSplit(0), pShadow->Get_CascadeSplit(1), pShadow->Get_CascadeSplit(2),
+            pShadow->Get_CascadeTexel(0) * 100.f, pShadow->Get_CascadeTexel(1) * 100.f, pShadow->Get_CascadeTexel(2) * 100.f);
     }
     swprintf_s(lines[n++], L" [측정] CPU 작업              : %.3f ms  (Render 기록 %.3f, 제출 정리 %.3f ms)", s_AvgCpuMs, s_AvgRenderMs, s_AvgBuildMs);
     if (!s_MeasureText.empty())
@@ -1977,9 +2027,10 @@ void CRenderer::Bind_GrassParams()
     const D3D12_GPU_VIRTUAL_ADDRESS trample = (m_TrampleBuffer != nullptr) ? m_TrampleBuffer->GetGPUVirtualAddress()
         : m_GameInstance->Get_Current_FrameResource()->Get_ObjectBufferAddress();
     m_CommandList->SetGraphicsRootShaderResourceView(17, trample);
-    // slot 18 바퀴 자국 맵 (지형 PS). 없으면 아무 Texture2D 칸(그림자맵)을 걸어 둔다: 셰이더는 폭 0 이면 안 읽는다
+    // slot 18 바퀴 자국 맵 (지형 PS). 없으면 아무 Texture2D 칸을 걸어 둔다: 셰이더는 폭 0 이면 안 읽는다
+    // (8주차: 그림자맵이 Texture2DArray 가 돼서 대신 0번 분홍 기본 텍스처)
     m_CommandList->SetGraphicsRootDescriptorTable(18, (m_TrackMarkTex != nullptr)
-        ? m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_TRACKMARK) : m_GameInstance->m_ShadowMap->mhGpuSrv);
+        ? m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_TRACKMARK) : m_GameInstance->Get_TextureGpuHandle(0));
 }
 
 void CRenderer::Render_UI()

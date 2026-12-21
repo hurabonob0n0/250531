@@ -369,7 +369,7 @@ float4 PS(VertexOut pin) : SV_Target
 
     // Only the first light casts a shadow.
     float3 shadowFactor = float3(1.0f, 1.0f, 1.0f);
-    shadowFactor[0] = CalcShadowFactor(pin.ShadowPosH);
+    shadowFactor[0] = CalcShadowCSM(pin.PosW, pin.NormalW);     // 8주차 CSM (VS 의 ShadowPosH 는 이제 안 쓴다. 노멀 오프셋은 노멀맵 전 면 노멀로)
     if (gDebugMode == 2)
     {
         float s = shadowFactor[0];

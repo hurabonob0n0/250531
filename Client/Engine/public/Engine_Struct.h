@@ -186,6 +186,12 @@ namespace Engine
 		// indices [NUM_DIR_LIGHTS+NUM_POINT_LIGHTS, NUM_DIR_LIGHTS+NUM_POINT_LIGHT+NUM_SPOT_LIGHTS)
 		// are spot lights for a maximum of MaxLights per object.
 		Light Lights[MaxLights];
+
+		// 8주차 CSM (Common.hlsl cbPass 끝과 같은 순서). 메인 카메라 칸(0)만 채운다
+		DirectX::XMFLOAT4X4 ShadowCascades[SHADOW_CASCADE_COUNT] = {};	// 월드 → 캐스케이드 i 의 (u, v, 깊이)
+		DirectX::XMFLOAT4 CascadeSplits = { 0.f, 0.f, 0.f, 0.f };		// xyz = 캐스케이드 i 가 끝나는 뷰 깊이, w = 그림자 거리
+		DirectX::XMFLOAT4 CascadeTexel = { 0.f, 0.f, 0.f, 0.f };			// xyz = 캐스케이드 i 텍셀 하나의 월드 크기 (노멀 오프셋), w = 1 / 그림자맵 크기
+		DirectX::XMFLOAT4 ShadowParams = { 1.f, 0.f, 0.f, 0.f };			// x = PCF 반경 (0 = 1탭, 1 = 3x3, 2 = 5x5, 3 = 7x7)
 	};
 
 

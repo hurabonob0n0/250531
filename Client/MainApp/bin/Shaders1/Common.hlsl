@@ -55,7 +55,8 @@ struct ObjectData
 };
 
 TextureCube gCubeMap : register(t0);
-Texture2D gShadowMap : register(t1);
+Texture2DArray gShadowMap : register(t1);   // 8주차 CSM: 캐스케이드마다 한 장 (SHADOW_CASCADE_COUNT)
+#define SHADOW_CASCADE_COUNT 3                  // Engine_Config.h 와 같게
 
 // An array of textures, which is only supported in shader model 5.1+.  Unlike Texture2DArray, the textures
 // in this array can be different sizes and formats, making it more flexible than texture arrays.
@@ -323,6 +324,12 @@ cbuffer cbPass : register(b1)
     // indices [NUM_DIR_LIGHTS+NUM_POINT_LIGHTS, NUM_DIR_LIGHTS+NUM_POINT_LIGHT+NUM_SPOT_LIGHTS)
     // are spot lights for a maximum of MaxLights per object.
     Light gLights[MaxLights];
+
+    // 8주차 CSM (Engine_Struct.h PassConstants 끝과 같은 순서). 메인 카메라 칸에만 들어 있다
+    float4x4 gShadowCascades[SHADOW_CASCADE_COUNT];  // 월드 → 캐스케이드 i 의 (u, v, 깊이)
+    float4 gCascadeSplits;                          // xyz = 캐스케이드 i 가 끝나는 뷰 깊이, w = 그림자 거리
+    float4 gCascadeTexel;                           // xyz = 캐스케이드 i 텍셀의 월드 크기, w = 1 / 그림자맵 크기
+    float4 gShadowParams;                           // x = PCF 반경 (0 = 1탭, 1 = 3x3, 2 = 5x5, 3 = 7x7. F3 키)
 };
 
 cbuffer cbDebug : register(b2)
@@ -411,52 +418,99 @@ float3 NormalSampleToWorldSpace(float3 normalMapSample, float3 unitNormalW, floa
 	// Transform from tangent space to world space.
     float3 bumpedNormalW = mul(normalT, TBN);
 
-    return bumpedNormalW;
+    return normalize(bumpedNormalW);    // 8주차: 다시 정규화 (텍스처 압축·보간으로 길이가 1 에서 조금씩 벗어난다. 조명·반사·노멀 오프셋 그림자가 길이 1 을 가정)
 }
 
 //---------------------------------------------------------------------------------------
-// PCF for shadow mapping.
+// 8주차 CSM (Cascaded Shadow Maps). 그림자맵은 Texture2DArray, 캐스케이드 i = 배열 칸 i.
+//   1) 뷰 깊이로 캐스케이드를 고른다 (gCascadeSplits: 캐스케이드 i 가 끝나는 깊이)
+//   2) 받는 쪽 위치를 노멀 방향으로 그 캐스케이드 텍셀 크기만큼 민다 (normal offset: 비스듬한 면의 acne 방지)
+//   3) 3x3 PCF (SampleCmp 한 번 = 하드웨어 2x2 비교 + 선형 보간)
+//   4) 구간 끝 10% 에서 다음 캐스케이드와 섞고, 마지막 구간 끝에서는 '빛 받음'으로 옅어진다 (경계선이 안 보이게)
 //---------------------------------------------------------------------------------------
+static const float SHADOW_BLEND_BAND_HLSL = 0.1f;       // Engine_Config.h SHADOW_BLEND_BAND
+static const float SHADOW_NORMAL_OFFSET_HLSL = 1.5f;    // Engine_Config.h SHADOW_NORMAL_OFFSET
 
-float CalcShadowFactor(float4 shadowPosH)
+float ShadowViewDepth(float3 posW)
 {
-    // Complete projection by doing division by w.
-    shadowPosH.xyz /= shadowPosH.w;
+    return mul(float4(posW, 1.0f), gView).z;    // 메인 패스의 gView = 카메라
+}
 
-    // Depth in NDC space.
-    float depth = shadowPosH.z;
-
-    uint width, height, numMips;
-    gShadowMap.GetDimensions(0, width, height, numMips);
-
-    // Texel size.
-    float dx = 1.0f / (float) width;
-
-    float percentLit = 0.0f;
-    const float2 offsets[9] =
-    {
-        float2(-dx, -dx), float2(0.0f, -dx), float2(dx, -dx),
-        float2(-dx, 0.0f), float2(0.0f, 0.0f), float2(dx, 0.0f),
-        float2(-dx, +dx), float2(0.0f, +dx), float2(dx, +dx)
-    };
-
+uint ShadowCascadeIndex(float viewZ)
+{
+    uint c = 0;
     [unroll]
-    for (int i = 0; i < 9; ++i)
+    for (uint i = 0; i < SHADOW_CASCADE_COUNT - 1; ++i)
+        c += (viewZ > gCascadeSplits[i]) ? 1u : 0u;
+    return c;
+}
+
+float SampleCascadePCF(float3 posW, uint c)
+{
+    float3 uvz = mul(float4(posW, 1.0f), gShadowCascades[c]).xyz;   // 직교라 w = 1
+    if (any(uvz.xy < 0.0f) || any(uvz.xy > 1.0f) || uvz.z > 1.0f)
+        return 1.0f;    // 이 캐스케이드 밖 (구가 구간을 감싸니 보통은 안 생긴다)
+
+    // PCF: (2R+1)² 번 비교해 평균. R 은 F3 키로 바꾸는 측정용 값이라 루프를 펼치지 않는다
+    const float dx = gCascadeTexel.w;
+    const int R = (int)gShadowParams.x;
+    float percentLit = 0.0f;
+    [loop]
+    for (int y = -R; y <= R; ++y)
     {
-        percentLit += gShadowMap.SampleCmpLevelZero(gsamShadow,
-            shadowPosH.xy + offsets[i], depth).r;
+        [loop]
+        for (int x = -R; x <= R; ++x)
+            percentLit += gShadowMap.SampleCmpLevelZero(gsamShadow, float3(uvz.xy + float2(x, y) * dx, c), uvz.z).r;
     }
-    
-    return percentLit / 9.0f;
-    
-    //// Complete projection by doing division by w.
-    //shadowPosH.xyz /= shadowPosH.w;
+    return percentLit / float((2 * R + 1) * (2 * R + 1));
+}
 
-    //float depth = shadowPosH.z;
+// posW: 받는 점, normalW: 그 점의 노멀 (정규화. 없으면 0). 반환 1 = 빛 받음, 0 = 그림자
+float CalcShadowCSM(float3 posW, float3 normalW)
+{
+    const float viewZ = ShadowViewDepth(posW);
+    const float shadowFar = gCascadeSplits.w;
+    if (viewZ >= shadowFar || shadowFar <= 0.0f)
+        return 1.0f;
 
-    //// Sample only once, no filtering
-    //float shadow = gShadowMap.SampleCmpLevelZero(gsamShadow, shadowPosH.xy, depth).r;
+    const uint c = ShadowCascadeIndex(viewZ);
+    float lit = SampleCascadePCF(posW + normalW * (gCascadeTexel[c] * SHADOW_NORMAL_OFFSET_HLSL), c);
 
-    //return shadow;
+    // 구간 끝에서 다음 캐스케이드(마지막이면 '빛 받음')와 섞는다
+    const float start = (c == 0) ? 0.0f : gCascadeSplits[c - 1];
+    const float end = gCascadeSplits[c];
+    const float band = (end - start) * SHADOW_BLEND_BAND_HLSL;
+    const float t = saturate((viewZ - (end - band)) / max(band, 1e-3f));
+    if (t > 0.0f)
+    {
+        float next = 1.0f;
+        if (c + 1 < SHADOW_CASCADE_COUNT)
+            next = SampleCascadePCF(posW + normalW * (gCascadeTexel[c + 1] * SHADOW_NORMAL_OFFSET_HLSL), c + 1);
+        lit = lerp(lit, next, t);
+    }
+    return lit;
+}
+
+// 한 번만 비교 (연기 레이마칭처럼 점이 많고 노멀이 없을 때)
+float CalcShadowCSMPoint(float3 posW)
+{
+    const float viewZ = ShadowViewDepth(posW);
+    if (viewZ >= gCascadeSplits.w)
+        return 1.0f;
+    const uint c = ShadowCascadeIndex(viewZ);
+    float3 uvz = mul(float4(posW, 1.0f), gShadowCascades[c]).xyz;
+    if (any(uvz.xy < 0.0f) || any(uvz.xy > 1.0f) || uvz.z > 1.0f)
+        return 1.0f;
+    return gShadowMap.SampleCmpLevelZero(gsamShadow, float3(uvz.xy, c), uvz.z).r;
+}
+
+// 디버그 보기 7: 캐스케이드 색 (빨강 0, 초록 1, 파랑 2, 그림자 거리 밖 회색)
+float3 ShadowCascadeDebugColor(float3 posW)
+{
+    const float viewZ = ShadowViewDepth(posW);
+    if (viewZ >= gCascadeSplits.w)
+        return float3(0.5f, 0.5f, 0.5f);
+    const uint c = ShadowCascadeIndex(viewZ);
+    return (c == 0) ? float3(1.0f, 0.25f, 0.25f) : ((c == 1) ? float3(0.25f, 1.0f, 0.25f) : float3(0.3f, 0.45f, 1.0f));
 }
 

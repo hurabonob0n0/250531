@@ -1,4 +1,4 @@
-#include "Camera.h"
+﻿#include "Camera.h"
 #include "GameInstance.h"
 
 CCamera::CCamera() : CRenderObject()
@@ -58,7 +58,7 @@ void CCamera::Tick(float fTimeDelta)
 void CCamera::LateTick(float fTimeDelta)
 {
 	XMMATRIX proj = XMMatrixPerspectiveFovLH(
-		XMConvertToRadians(60.0f), // Field of View (radian ����)
+		XMConvertToRadians(60.0f), // Field of View (radian 단위)
 		1.7777,               // Aspect ratio = width / height
 		1.f,                     // Near clipping plane
 		10000.f                       // Far clipping plane
@@ -81,7 +81,9 @@ void CCamera::LateTick(float fTimeDelta)
 	XMStoreFloat4x4(&pc.ViewProj, XMMatrixTranspose(viewProj));
 	XMStoreFloat4x4(&pc.InvViewProj, XMMatrixTranspose(invViewProj));
 	//XMStoreFloat4x4(&pc.ShadowTransform, XMMatrixTranspose(m_GameInstance->m_ShadowMap->S));
-	XMStoreFloat4x4(&pc.ShadowTransform, XMMatrixTranspose(m_GameInstance->m_ShadowMap->S));
+	// 8주차 CSM: 이번 프레임 카메라로 캐스케이드를 맞추고(그림자 패스 PassCB 1~3 칸도 여기서 채운다) 메인 PassCB 에 행렬·분할 깊이를 넣는다
+	m_GameInstance->m_ShadowMap->Update_Cascades(view, proj);
+	m_GameInstance->m_ShadowMap->Fill_PassConstants(pc);
 	XMStoreFloat3(&pc.EyePosW, m_TransformCom->Get_State(CTransform::STATE_POSITION));
 	pc.RenderTargetSize = XMFLOAT2((float)1920, (float)1080);
 	pc.InvRenderTargetSize = XMFLOAT2(1.0f / 1920, 1.0f / 1080);

@@ -202,7 +202,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_PSOMgr->AddPSO("ShadowPSO", CPSO::Create()->
 		SetInputLayout(CPSO::IT_MESH)->
 		SetVS(m_ShaderMgr->GetShaderObj("ShadowVS"))->
-		SetPS(m_ShaderMgr->GetShaderObj("ShadowPS"))->
+		SetPS(nullptr)->	// 8주차: 깊이만 쓴다 (ShadowPS 는 ALPHA_TEST 없이 샘플링만 하던 빈 셰이더)
 		SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
 		setForShadow()->
 		Create_PSO());
@@ -345,7 +345,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_PSOMgr->AddPSO("ShadowSkinnedPSO", CPSO::Create()->
 			SetInputLayout(CPSO::IT_ANIM_MESH)->
 			SetVS(m_ShaderMgr->GetShaderObj("ShadowSkinnedVS"))->
-			SetPS(m_ShaderMgr->GetShaderObj("ShadowPS"))->
+			SetPS(nullptr)->	// 8주차: 깊이만 쓴다 (ShadowPS 는 ALPHA_TEST 없이 샘플링만 하던 빈 셰이더)
 			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
 			setForShadow()->
 			Create_PSO());
@@ -378,7 +378,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_PSOMgr->AddPSO("ShadowInstancedPSO", CPSO::Create()->
 			SetInputLayout(CPSO::IT_MESH)->
 			SetVS(m_ShaderMgr->GetShaderObj("ShadowInstancedVS"))->
-			SetPS(m_ShaderMgr->GetShaderObj("ShadowPS"))->
+			SetPS(nullptr)->	// 8주차: 깊이만 쓴다 (ShadowPS 는 ALPHA_TEST 없이 샘플링만 하던 빈 셰이더)
 			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
 			setForShadow()->
 			Create_PSO());
@@ -436,7 +436,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_PSOMgr->AddPSO("ShadowInstancedSkinnedPSO", CPSO::Create()->
 			SetInputLayout(CPSO::IT_ANIM_MESH)->
 			SetVS(m_ShaderMgr->GetShaderObj("ShadowInstancedSkinnedVS"))->
-			SetPS(m_ShaderMgr->GetShaderObj("ShadowPS"))->
+			SetPS(nullptr)->	// 8주차: 깊이만 쓴다 (ShadowPS 는 ALPHA_TEST 없이 샘플링만 하던 빈 셰이더)
 			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
 			setForShadow()->
 			Create_PSO());

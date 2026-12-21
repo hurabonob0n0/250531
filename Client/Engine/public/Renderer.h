@@ -24,7 +24,8 @@ public:
 	};
 	/* 어느 패스에서 그릴지 (비트). 지형처럼 패스마다 컬링 결과가 다른 것만 나눠서 넘긴다 */
 	enum PASS_MASK { PASS_SHADOW = 1, PASS_MAIN = 2, PASS_ALL = 3 };
-	enum INSTANCE_PASS { IPASS_SHADOW, IPASS_MAIN, IPASS_END };
+	// 8주차 CSM: 그림자 패스가 캐스케이드마다 따로 컬링된다 (IPASS_SHADOW0 + i). PASS_SHADOW 비트가 있는 인스턴스는 캐스케이드 세 패스 모두에 들어간다
+	enum INSTANCE_PASS { IPASS_SHADOW0, IPASS_SHADOW1, IPASS_SHADOW2, IPASS_MAIN, IPASS_END, IPASS_SHADOW = IPASS_SHADOW0 };
 
 	/* Submit_Draw 의 추가 옵션. 기본값 = Submit_Instance 와 같다 */
 	struct SUBMIT_DESC {
@@ -269,6 +270,7 @@ private:
 	void Bind_DefaultRS_for_MainPass();	// DefaultRS + PassCB(0) + shadow map + texture table + debug mode
 	void Bind_TrackRig();				// DefaultRS slot 11: tank track rig buffer (TrackLinkMove in Common.hlsl)
 	void Handle_DebugKeys();			// debug view / bloom / tonemap / forward-deferred keys
+	void Handle_ShadowKeys();			// 8주차: F2 그림자맵 크기, F3 PCF 반경 (Render() 맨 앞, 커맨드 기록 전 - 자원을 새로 만들 수 있게)
 	void Render_Scene_Forward();		// old path: everything lit while drawing, into the HDR RT
 	void Render_Scene_Deferred();		// G-Buffer pass -> lighting pass -> sky + transparent forward, into the HDR RT
 	void Render_GBufferThumbnails();	// H key: small G-Buffer views at the top left of the back buffer

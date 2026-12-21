@@ -63,7 +63,27 @@
       범위가 딱 탱크 주변이라서. 더 내리려면 PSO.cpp 의 setForShadow() 에 있는
       DepthBias(10000) / SlopeScaledDepthBias(1.0) 도 같이 올려야 한다.
 ---------------------------------------------------------------------------*/
-#define SHADOWMAP_SIZE          8192
+#define SHADOWMAP_SIZE_SINGLE   8192    // (7주차까지) 탱크 둘레 ±200 상자 하나. 텍셀 400/8192 = 4.9cm
+
+/*---------------------------------------------------------------------------
+    8주차 CSM (Cascaded Shadow Maps)
+    카메라 절두체를 거리로 3구간으로 자르고, 구간마다 그 구간을 감싸는 구에 맞춘 직교 그림자맵을 하나씩 (Texture2DArray 3장).
+    가까운 구간일수록 좁은 곳을 같은 해상도로 덮어서 텍셀이 작다 (TPS 카메라 기준 대략 1.3cm / 3.7cm / 12cm).
+    - 분할: 로그 분할과 균등 분할을 SHADOW_SPLIT_LAMBDA 로 섞는다 (Practical Split Scheme)
+    - 구로 맞추는 이유: 카메라가 회전해도 크기가 안 바뀐다 → 텍셀 크기가 고정 → 중심을 텍셀 단위로 스내핑하면 움직일 때 가장자리가 안 떨린다
+    - 캐스케이드마다 GPU 컬링을 따로 한다 (컬링 패스 = 캐스케이드 3 + 메인 1)
+    메모리: 4096² x D24S8 4B x 3장 = 192MB (7주차 8192² 한 장 256MB 보다 작다)
+---------------------------------------------------------------------------*/
+#define SHADOW_CASCADE_COUNT    3
+#define SHADOWMAP_SIZE          4096    // 캐스케이드 한 장의 한 변
+#define SHADOW_DISTANCE         250.f   // 그림자를 그리는 카메라 거리 (뷰 공간 깊이). 끝 10% 에서 옅어진다
+#define SHADOW_SPLIT_LAMBDA     0.8f    // 1 = 로그 분할(가까운 곳에 몰아 줌), 0 = 균등
+#define SHADOW_SPLIT_NEAR       1.0f    // 분할 계산의 시작 깊이 (FPS 조준 화면 near 0.01 로 로그 분할을 하면 첫 구간이 수십 cm 가 된다)
+#define SHADOW_CASTER_EXTEND    300.f   // 구간 앞(빛 쪽)으로 더 잡는 깊이: 구간 밖 언덕·나무가 드리우는 그림자
+#define SHADOW_BLEND_BAND       0.1f    // 구간 끝 10% 에서 다음 캐스케이드와 섞는다 (경계선이 안 보이게)
+#define SHADOW_NORMAL_OFFSET    1.5f    // 받는 쪽 위치를 노멀 방향으로 (캐스케이드 텍셀 크기 x 이 값) 밀어서 비교 (acne 방지)
+#define CULL_PASS_COUNT         (SHADOW_CASCADE_COUNT + 1)    // GPU 컬링 패스: 캐스케이드마다 + 메인
+#define PASS_CB_COUNT           (1 + SHADOW_CASCADE_COUNT)    // PassCB 칸: 0 메인 카메라, 1~3 캐스케이드
 
 /*---------------------------------------------------------------------------
     디스크립터 힙 구간 (2주차 Bloom 준비)
@@ -186,23 +206,23 @@
 #define MAX_OBJECT_DATA         65536
 #define MAX_INDIRECT_DRAWS      16384
 #define MAX_TRACK_DEFORMS       256     // 탱크 궤도 변형 데이터 칸 (탱크 1대 = 2칸)
-/* GPU 주도 렌더링 3단계: 컬링 입력(패스마다 인스턴스 하나씩)과 보이는 칸 번호 버퍼. 패스 2개라서 오브젝트 수의 2배.
+/* GPU 주도 렌더링 3단계: 컬링 입력(패스마다 인스턴스 하나씩)과 보이는 칸 번호 버퍼. 패스 수(8주차부터 캐스케이드 3 + 메인 = 4)만큼.
    visible 버퍼는 패스 p 의 구간이 p * MAX_OBJECT_DATA 부터라 인자의 ObjectBase 도 그 위치를 가리킨다 */
-#define MAX_CULL_INSTANCES      (MAX_OBJECT_DATA * 2)
+#define MAX_CULL_INSTANCES      (MAX_OBJECT_DATA * CULL_PASS_COUNT)
 
 /* 정적 오브젝트 GPU 상주 (6주차): 한 번 등록하면 Default 힙에 남아 매 프레임 CPU 가 아무것도 안 하는 인스턴스 (나무, 풀숲).
    매 프레임은 GPU 만 일한다: 인자 템플릿 복사(InstanceCount 0 으로) → 컬링 CS → ExecuteIndirect.
    - 오브젝트 데이터·컬링 입력: CRenderer 가 가진 Default 힙 버퍼 (프레임 리소스 3개가 같이 읽는다 → 다시 만들 때는 GPU 를 기다린다)
    - 인자: 프레임 GPU 인자 버퍼의 [MAX_INDIRECT_DRAWS, +MAX_STATIC_DRAWS) 구역
-   - visible: 프레임 visible 버퍼의 [STATIC_VISIBLE_BASE, +MAX_STATIC_OBJECTS x 패스 2) 구역
-   - 컬링 결과 플래그(Z 키 디버그 색): [STATIC_FLAG_BASE, +MAX_STATIC_OBJECTS x 2) */
+   - visible: 프레임 visible 버퍼의 [STATIC_VISIBLE_BASE, +MAX_STATIC_OBJECTS x 패스 수) 구역
+   - 컬링 결과 플래그(Z 키 디버그 색): [STATIC_FLAG_BASE, +MAX_STATIC_OBJECTS x 패스 수) */
 #define MAX_STATIC_OBJECTS      (1 << 19)       // 524288. 패스 하나에 그릴 수 있는 정적 인스턴스 수 (풀 덤불 + 나무)
 #define MAX_STATIC_DRAWS        1024            // 정적 인자 수 (패스 x 종류 x 메시)
 #define MAX_GPU_INDIRECT_DRAWS  (MAX_INDIRECT_DRAWS + MAX_STATIC_DRAWS)
-#define STATIC_VISIBLE_BASE     (MAX_OBJECT_DATA * 2)
-#define MAX_VISIBLE_OBJECTS     (MAX_OBJECT_DATA * 2 + MAX_STATIC_OBJECTS * 2)
+#define STATIC_VISIBLE_BASE     (MAX_OBJECT_DATA * CULL_PASS_COUNT)
+#define MAX_VISIBLE_OBJECTS     (MAX_OBJECT_DATA * CULL_PASS_COUNT + MAX_STATIC_OBJECTS * CULL_PASS_COUNT)
 #define STATIC_FLAG_BASE        MAX_CULL_INSTANCES
-#define MAX_CULL_FLAGS          (MAX_CULL_INSTANCES + MAX_STATIC_OBJECTS * 2)
+#define MAX_CULL_FLAGS          (MAX_CULL_INSTANCES + MAX_STATIC_OBJECTS * CULL_PASS_COUNT)
 
 /* 풀숲 (6주차): 덤불 = 정적 인스턴스 하나 (풀잎 여러 장 메시). 바람과 탱크에 눌리는 것은 정점 셰이더가 한다 (인스턴스 데이터는 안 바뀐다).
    눌림 맵: 월드 xz 격자 버퍼 (float4: xy 눕는 방향, z 눌린 정도). 매 프레임 Compute 가 회복 + 탱크 발자국 찍기 → 풀 VS 가 읽는다 */
