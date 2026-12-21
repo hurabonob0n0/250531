@@ -17,6 +17,7 @@ static int DebugMode = 0;
 static float BloomThreshold = BLOOM_THRESHOLD_DEFAULT;
 static int   BloomDebugView = 0;
 static int   BloomMethod    = 1;
+static bool  SsaoEnabled    = true;     // 8주차 F1: SSAO 켬/끔 (Deferred 전용)
 static float BloomIntensity = BLOOM_INTENSITY_DEFAULT;
 static int   TonemapMode    = TONEMAP_MODE_DEFAULT;
 
@@ -1156,14 +1157,14 @@ void CRenderer::Handle_DebugKeys()
 
     // 오른쪽 화살표 : 디버그 보기 순환
     //   Forward  0 조명, 1 노멀, 2 그림자
-    //   Deferred 0 조명, 1 노멀, 2 그림자, 3 알베도, 4 광택(shininess), 5 발광, 6 깊이  (G-Buffer 시각화), 7 CSM 캐스케이드 색
-    const int maxDebugMode = UseDeferred ? 7 : 2;
+    //   Deferred 0 조명, 1 노멀, 2 그림자, 3 알베도, 4 광택(shininess), 5 발광, 6 깊이  (G-Buffer 시각화), 7 CSM 캐스케이드 색, 8 SSAO
+    const int maxDebugMode = UseDeferred ? 8 : 2;
     if (m_GameInstance->Key_Down(VK_RIGHT))
     {
         DebugMode += 1;
         if (DebugMode > maxDebugMode)
             DebugMode = 0;
-        static const wchar_t* names[8] = { L"lit", L"normal", L"shadow", L"albedo", L"shininess", L"emissive", L"depth", L"cascades" };
+        static const wchar_t* names[9] = { L"lit", L"normal", L"shadow", L"albedo", L"shininess", L"emissive", L"depth", L"cascades", L"ssao" };
         wchar_t msg[64];
         swprintf_s(msg, L"[Debug] view %d = %s\n", DebugMode, names[DebugMode]);
         OutputDebugStringW(msg);
@@ -1173,6 +1174,11 @@ void CRenderer::Handle_DebugKeys()
 
     if (m_GameInstance->Key_Down('B'))
         BloomDebugView = (BloomDebugView + 1) % 3;
+    if (m_GameInstance->Key_Down(VK_F1))
+    {
+        SsaoEnabled = !SsaoEnabled;
+        OutputDebugStringW(SsaoEnabled ? L"[SSAO] on\n" : L"[SSAO] off\n");
+    }
     if (m_GameInstance->Key_Down(VK_F4))
     {
         BloomMethod = (BloomMethod + 1) % 2;
@@ -1307,10 +1313,21 @@ void CRenderer::Render_Scene_Deferred()
 
     // (2) 라이팅 패스 -----------------------------------------------------------
     // G-Buffer 와 깊이를 셰이더가 읽을 수 있게. 깊이는 DSV 로 묶은 채로 SRV 로 읽을 수 없어서 출력은 HDR RT 하나만 묶는다
+    // 8주차: 깊이와 노멀(1번)은 SSAO Compute 도 읽어서 NON_PIXEL 읽기 상태를 같이 켠다
+    const D3D12_RESOURCE_STATES depthReadState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     for (int i = 0; i < GBUFFER_COUNT; ++i)
-        ppGBuffer[i]->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        ppGBuffer[i]->Transition(m_CommandList, (i == 1) ? depthReadState : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
-        D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+        D3D12_RESOURCE_STATE_DEPTH_WRITE, depthReadState));
+
+    // (1-1) 8주차 SSAO: 깊이 + 노멀 → 절반 해상도 AO (Compute). 라이팅이 간접광에 곱한다
+    const bool ssaoOn = SsaoEnabled;
+    if (ssaoOn)
+    {
+        Begin_GpuTimer(GT_SSAO);
+        Dispatch_Ssao();
+        End_GpuTimer(GT_SSAO);
+    }
 
     BeginGpuEvent(m_CommandList, L"Deferred Lighting (directional)");
     Begin_GpuTimer(GT_LIGHTING);
@@ -1335,6 +1352,10 @@ void CRenderer::Render_Scene_Deferred()
     const UINT fullscreenPointLights = (RenderPath == RP_DEFERRED_FULLSCREEN) ? PointLightCount : 0;
     m_CommandList->SetGraphicsRoot32BitConstant(6, fullscreenPointLights, 0);                                       // b3 점광원 개수
     m_CommandList->SetGraphicsRootShaderResourceView(7, pFrame->m_PointLightBuffer->Resource()->GetGPUVirtualAddress()); // t2 space1
+    // 8주차 SSAO: slot 8 t5 space2 결과, slot 9 b0 space2 켬/끔. 꺼져 있으면 아무 Texture2D 칸(분홍 0번)을 걸고 셰이더가 안 읽는다
+    const bool aoReady = ssaoOn && m_SsaoTex[0] != nullptr;
+    m_CommandList->SetGraphicsRootDescriptorTable(8, aoReady ? m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_SSAO) : m_GameInstance->Get_TextureGpuHandle(0));
+    m_CommandList->SetGraphicsRoot32BitConstant(9, aoReady ? 1u : 0u, 0);
     m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     m_CommandList->DrawInstanced(3, 1, 0, 0);
     EndGpuEvent(m_CommandList);
@@ -1351,7 +1372,7 @@ void CRenderer::Render_Scene_Deferred()
     End_GpuTimer(GT_LIGHTING);
 
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE));
+        depthReadState, D3D12_RESOURCE_STATE_DEPTH_WRITE));
 
     // (3) Forward: 스카이 + 반투명 ----------------------------------------------
     CScopedGpuEvent gpuEvent(m_CommandList, L"Sky + Transparent (forward)");
@@ -1494,7 +1515,7 @@ void CRenderer::Update_StatusConsole()
     }
 
     static const wchar_t* pathNames[RP_END] = { L"Forward", L"Deferred (풀스크린 루프: 모든 픽셀이 모든 점광원)", L"Deferred (조명 영역: 점광원마다 화면 사각형)" };
-    static const wchar_t* debugNames[8] = { L"0 조명 결과", L"1 노멀", L"2 그림자", L"3 알베도", L"4 광택", L"5 발광", L"6 깊이", L"7 CSM 캐스케이드 (빨강 0 / 초록 1 / 파랑 2)" };
+    static const wchar_t* debugNames[9] = { L"0 조명 결과", L"1 노멀", L"2 그림자", L"3 알베도", L"4 광택", L"5 발광", L"6 깊이", L"7 CSM 캐스케이드 (빨강 0 / 초록 1 / 파랑 2)", L"8 SSAO" };
     static const wchar_t* bloomViewNames[3] = { L"최종 화면", L"bright pass 결과", L"블러 결과" };
     static const wchar_t* tonemapNames[3] = { L"없음 (saturate)", L"Reinhard", L"ACES" };
 
@@ -1518,6 +1539,8 @@ void CRenderer::Update_StatusConsole()
     swprintf_s(lines[n++], L" 톤매핑          [N]          : %s", tonemapNames[TonemapMode]);
     swprintf_s(lines[n++], L" 화면 보기       [오른쪽]     : %s", debugNames[DebugMode]);
     swprintf_s(lines[n++], L" Bloom 보기      [B]          : %s", bloomViewNames[BloomDebugView]);
+    swprintf_s(lines[n++], L" SSAO            [F1]         : %s", !SsaoEnabled ? L"끔"
+        : (RenderPath == RP_FORWARD ? L"켬 (Forward 에서는 안 씀: G-Buffer 노멀 필요)" : L"켬 (절반 해상도 Compute, 16점 반구, 반지름 1.2 m, 깊이 보는 블러)"));
     swprintf_s(lines[n++], L" Bloom 방식      [F4]         : %s", BloomMethod
         ? L"Compute 다운샘플 체인 (6단계: 13탭 다운 → groupshared 가우시안 → 텐트 업)"
         : L"PS 절반 해상도 가우시안 x3 (2주차)");
@@ -1769,6 +1792,115 @@ D3D12_GPU_DESCRIPTOR_HANDLE CRenderer::Render_BloomCS(CRenderTarget* pHDR, bool 
     if (barrierCount > 0)
         m_CommandList->ResourceBarrier(barrierCount, barriers);
     return result;
+}
+#pragma endregion
+
+#pragma region SSAO
+// 8주차 SSAO 텍스처 2장 (절반 해상도 R8_UNORM): 0 = 결과 (계산 → 세로 블러가 다시 씀), 1 = 가로 블러 임시
+bool CRenderer::Create_SsaoTextures(UINT w, UINT h)
+{
+    if (m_SsaoTex[0] != nullptr)
+        m_GameInstance->Flush_CommandQueue();
+    Release_Ssao();
+
+    const CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT);
+    const D3D12_RESOURCE_STATES readState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R8_UNORM, w, h, 1, 1, 1, 0,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    for (int i = 0; i < 2; ++i)
+    {
+        if (FAILED(m_Device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, readState,
+            nullptr, IID_PPV_ARGS(&m_SsaoTex[i]))))
+        {
+            MSG_BOX("Failed to Create : SSAO texture");
+            Release_Ssao();
+            return false;
+        }
+        m_SsaoState[i] = readState;
+
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+        srv.Format = DXGI_FORMAT_R8_UNORM;
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv.Texture2D.MipLevels = 1;
+        m_Device->CreateShaderResourceView(m_SsaoTex[i], &srv, m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_SSAO + i * 2));
+
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+        uav.Format = DXGI_FORMAT_R8_UNORM;
+        uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        m_Device->CreateUnorderedAccessView(m_SsaoTex[i], nullptr, &uav, m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_SSAO + i * 2 + 1));
+    }
+    m_SsaoW = w;
+    m_SsaoH = h;
+    return true;
+}
+
+void CRenderer::Release_Ssao()
+{
+    for (int i = 0; i < 2; ++i)
+        Safe_Release(m_SsaoTex[i]);
+    m_SsaoW = m_SsaoH = 0;
+}
+
+// G-Buffer 패스 직후 (깊이·노멀이 NON_PIXEL 읽기 상태). 계산 → 가로 블러 → 세로 블러. 결과는 m_SsaoTex[0]
+void CRenderer::Dispatch_Ssao()
+{
+    CRenderTarget* pHDR = m_GameInstance->m_HDRTarget;
+    const UINT w = max(1u, (pHDR->Get_Width() + 1) / 2), h = max(1u, (pHDR->Get_Height() + 1) / 2);
+    if ((m_SsaoW != w || m_SsaoH != h) && !Create_SsaoTextures(w, h))
+        return;
+
+    CScopedGpuEvent gpuEvent(m_CommandList, L"SSAO (compute)");
+    const D3D12_RESOURCE_STATES readState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    D3D12_RESOURCE_BARRIER barriers[2];
+    UINT n = 0;
+    auto toState = [&](int i, D3D12_RESOURCE_STATES s)
+    {
+        if (m_SsaoState[i] != s)
+            barriers[n++] = CD3DX12_RESOURCE_BARRIER::Transition(m_SsaoTex[i], m_SsaoState[i], s);
+        m_SsaoState[i] = s;
+    };
+    auto flush = [&]() { if (n > 0) m_CommandList->ResourceBarrier(n, barriers); n = 0; };
+    auto srv = [&](int i) { return m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_SSAO + i * 2); };
+    auto uav = [&](int i) { return m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_SSAO + i * 2 + 1); };
+
+    CFrameResource* pFrame = m_GameInstance->Get_Current_FrameResource();
+    m_CommandList->SetComputeRootSignature(m_GameInstance->GetRootSignature("SSAORS"));
+    m_CommandList->SetComputeRootConstantBufferView(0, pFrame->m_PassCB->Resource()->GetGPUVirtualAddress());   // PassCB 0 칸 = 메인 카메라
+    m_CommandList->SetComputeRootDescriptorTable(1, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_DEPTH));
+    m_CommandList->SetComputeRootDescriptorTable(2, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_GBUFFER0 + 1));    // 노멀
+    const float consts[8] = { static_cast<float>(w), static_cast<float>(h), SSAO_RADIUS, SSAO_BIAS, SSAO_POWER, SSAO_MAX_DISTANCE, 0.f, 0.f };
+    m_CommandList->SetComputeRoot32BitConstants(5, 8, consts, 0);
+    const UINT gx = (w + 7) / 8, gy = (h + 7) / 8;
+
+    // 1) AO 계산 → 0
+    toState(0, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    flush();
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SsaoPSO"));
+    m_CommandList->SetComputeRootDescriptorTable(3, srv(1));    // 안 쓰지만 비워 두지 않는다
+    m_CommandList->SetComputeRootDescriptorTable(4, uav(0));
+    m_CommandList->Dispatch(gx, gy, 1);
+
+    // 2) 가로 블러 0 → 1
+    toState(0, readState);
+    toState(1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    flush();
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SsaoBlurHPSO"));
+    m_CommandList->SetComputeRootDescriptorTable(3, srv(0));
+    m_CommandList->SetComputeRootDescriptorTable(4, uav(1));
+    m_CommandList->Dispatch(gx, gy, 1);
+
+    // 3) 세로 블러 1 → 0
+    toState(1, readState);
+    toState(0, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    flush();
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SsaoBlurVPSO"));
+    m_CommandList->SetComputeRootDescriptorTable(3, srv(1));
+    m_CommandList->SetComputeRootDescriptorTable(4, uav(0));
+    m_CommandList->Dispatch(gx, gy, 1);
+
+    toState(0, readState);      // 라이팅 PS 가 읽는다
+    flush();
 }
 #pragma endregion
 
@@ -2738,6 +2870,7 @@ void CRenderer::Free()
     Safe_Release(m_TrackMarkTex);
     Release_Smoke();
     Safe_Release(m_InstancedCmdSignature);
+    Release_Ssao();
     Release_BloomChain();
     Safe_Release(m_TimestampReadback);
     Safe_Release(m_TimestampHeap);

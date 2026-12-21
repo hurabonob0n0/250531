@@ -40,6 +40,8 @@ public:
 	CRootSignature* CreateSmokeNoiseRootSignature();	// week 7: tileable 3D noise, generated once (compute)
 	// week 8 compute bloom chain: slot 0 = root constants b0 (8), 1 = SRV table t0, 2 = SRV table t1, 3 = UAV table u0, static samplers s0~s6
 	CRootSignature* CreateBloomComputeRootSignature();
+	// week 8 SSAO (compute): slot 0 = PassCB b1, 1 = depth t0 space3, 2 = normal t1 space3, 3 = AO in t2 space3, 4 = AO out u0 space3, 5 = root constants b0 space3 (8)
+	CRootSignature* CreateSsaoRootSignature();
 	 
 	vector<D3D12_ROOT_PARAMETER>	mParams{};
 	vector<D3D12_DESCRIPTOR_RANGE>	mRanges{};

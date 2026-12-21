@@ -247,6 +247,14 @@ private:
 	// HDR RT(PIXEL|NON_PIXEL 읽기 상태) → 최종 Bloom SRV. B 키 보기 1 이면 prefilter 결과만
 	D3D12_GPU_DESCRIPTOR_HANDLE Render_BloomCS(class CRenderTarget* pHDR, bool prefilterOnly);
 
+	/* 8주차: SSAO (Deferred 전용). 절반 해상도 R8 2장: 0 결과, 1 블러 임시 */
+	ID3D12Resource*				m_SsaoTex[2] = {};
+	D3D12_RESOURCE_STATES		m_SsaoState[2] = {};
+	UINT						m_SsaoW = 0, m_SsaoH = 0;
+	bool Create_SsaoTextures(UINT w, UINT h);
+	void Release_Ssao();
+	void Dispatch_Ssao();			// G-Buffer 다음, 라이팅 전 (깊이·노멀을 Compute 가 읽는 상태에서)
+
 	void Create_GpuTimers();
 	void Read_GpuTimers();			// Render() 시작: 이 칸에 남은 결과 읽기 (펜스 대기가 끝난 칸이라 GPU 가 다 썼다)
 	void Begin_GpuTimer(GPU_TIMER t);

@@ -120,6 +120,7 @@
 #define SRV_SLOT_SMOKE_CARVE    16      // 7주차 연막 파임/밀림 Texture3D SRV (탱크가 지나간 자리, SmokeRS slot 10)
 #define SRV_SLOT_SMOKE_CARVE_UAV 17     //   같은 텍스처의 UAV (SmokeCarve.hlsl)
 #define SRV_SLOT_BLOOM_CHAIN    24      // 8주차 Compute Bloom 체인: 단계 i 마다 4칸 (Down SRV, Down UAV, Temp SRV, Temp UAV) → 24 ~ 47
+#define SRV_SLOT_SSAO           48      // 8주차 SSAO: 48 결과 SRV, 49 결과 UAV, 50 블러 임시 SRV, 51 임시 UAV (절반 해상도 R8)
 
 #define TRACK_MAP_SIZE          3072    // 바퀴 자국 맵 한 변 텍셀 (풀 눌림 맵과 같은 600m 를 덮는다 → 약 0.2m 텍셀)
 #define TRACK_MAP_FORMAT        DXGI_FORMAT_R16G16B16A16_FLOAT    // x 진하기, yz 탱크 진행 방향, w 찍은 시각(초)
@@ -158,6 +159,12 @@
 #define BLOOM_CHAIN_LEVELS      6
 #define BLOOM_KNEE_RATIO        0.5f    // 부드러운 임계값 폭 = 임계값 x 0.5
 #define BLOOM_SCATTER           0.7f    // 업샘플 때 작은 단계(넓게 번진 것) 비율. 클수록 넓고 은은하게
+
+// 8주차 SSAO (Deferred 전용, F1 켬/끔, 화면 보기 8 = AO 만). 절반 해상도 Compute, 16점 반구 + 깊이 보는 블러
+#define SSAO_RADIUS             1.2f    // 반구 반지름 (m). 탱크 바퀴 사이·차체 밑·나무 뿌리 정도 크기
+#define SSAO_BIAS               0.03f   // 자기 면에 가려지는 것 막는 깊이 여유 (m)
+#define SSAO_POWER              3.0f
+#define SSAO_MAX_DISTANCE       120.f   // 이 거리 밖은 서서히 끈다
 
 // 합성/톤매핑 기본값 (실행 중 PageUp/PageDown = Bloom 강도, N = 톤매핑 모드 순환)
 #define BLOOM_INTENSITY_DEFAULT 0.6f

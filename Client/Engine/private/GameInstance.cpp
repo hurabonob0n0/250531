@@ -47,6 +47,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_RootSignatureMgr->Register("SmokeNoiseRS", CRootSignature::Create()->CreateSmokeNoiseRootSignature());	// 7주차 연막 노이즈 (compute, 한 번)
 	m_RootSignatureMgr->Register("SmokeCarveRS", CRootSignature::Create()->CreateSmokeCarveRootSignature());	// 7주차 탱크가 연막을 헤침 (compute, 매 프레임)
 	m_RootSignatureMgr->Register("BloomCSRS", CRootSignature::Create()->CreateBloomComputeRootSignature());	// 8주차 Compute Bloom 체인
+	m_RootSignatureMgr->Register("SSAORS", CRootSignature::Create()->CreateSsaoRootSignature());				// 8주차 SSAO (compute)
 
 	//ShaderMgr
 	m_ShaderMgr = CShader_Mgr::Get_Instance();
@@ -148,6 +149,12 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_ShaderMgr->AddShader("BloomBlurHCS", CShader::ST_CS, L"../bin/Shaders1/BloomCS.hlsl", blurHDefines);
 		m_ShaderMgr->AddShader("BloomBlurVCS", CShader::ST_CS, L"../bin/Shaders1/BloomCS.hlsl", blurVDefines);
 		m_ShaderMgr->AddShader("BloomUpCS", CShader::ST_CS, L"../bin/Shaders1/BloomCS.hlsl", upDefines);
+		// 8주차 SSAO
+		static const D3D_SHADER_MACRO aoBlurHDefines[] = { { "BLUR_H", "1" }, { nullptr, nullptr } };
+		static const D3D_SHADER_MACRO aoBlurVDefines[] = { { "BLUR_V", "1" }, { nullptr, nullptr } };
+		m_ShaderMgr->AddShader("SsaoCS", CShader::ST_CS, L"../bin/Shaders1/SSAO.hlsl", nullptr);
+		m_ShaderMgr->AddShader("SsaoBlurHCS", CShader::ST_CS, L"../bin/Shaders1/SSAO.hlsl", aoBlurHDefines);
+		m_ShaderMgr->AddShader("SsaoBlurVCS", CShader::ST_CS, L"../bin/Shaders1/SSAO.hlsl", aoBlurVDefines);
 	}
 
 	//PSOMgr
@@ -512,6 +519,10 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 			{ "BloomBlurHPSO", "BloomBlurHCS" }, { "BloomBlurVPSO", "BloomBlurVCS" }, { "BloomUpPSO", "BloomUpCS" } };
 		for (auto& n : names)
 			m_PSOMgr->AddPSO(n[0], CPSO::Create()->Create_ComputePSO(m_RootSignatureMgr->Get("BloomCSRS"), m_ShaderMgr->GetShaderObj(n[1])));
+		// 8주차 SSAO
+		const char* aoNames[3][2] = { { "SsaoPSO", "SsaoCS" }, { "SsaoBlurHPSO", "SsaoBlurHCS" }, { "SsaoBlurVPSO", "SsaoBlurVCS" } };
+		for (auto& n : aoNames)
+			m_PSOMgr->AddPSO(n[0], CPSO::Create()->Create_ComputePSO(m_RootSignatureMgr->Get("SSAORS"), m_ShaderMgr->GetShaderObj(n[1])));
 	}
 
 	//Renderer

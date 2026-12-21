@@ -9,6 +9,8 @@
 //   slot 5 : b2            gDebugMode (0 조명, 1 노멀, 2 그림자, 3 알베도, 4 광택, 5 발광, 6 깊이)
 //   slot 6 : b3            gPointLightCount  (Common.hlsl)
 //   slot 7 : t2 space1     gPointLights      (Common.hlsl, Forward 와 같은 버퍼)
+//   slot 8 : t5 space2     8주차 SSAO 결과 (절반 해상도, 엔진 칸 SRV_SLOT_SSAO)
+//   slot 9 : b0 space2     8주차 SSAO 켬(1)/끔(0)
 //
 // 한 파일에 패스 두 개 (CShader 가 진입점을 VS/PS 로 고정하므로 #define 으로 고른다)
 //   (없음)              : 방향광 라이팅 패스. 풀스크린 삼각형 1번 (+ 경로 1 이면 점광원 전체 루프)
@@ -26,6 +28,12 @@ Texture2D gGBufferNormal   : register(t1, space2);
 Texture2D gGBufferMaterial : register(t2, space2);
 Texture2D gGBufferEmissive : register(t3, space2);
 Texture2D gDepthMap        : register(t4, space2);
+Texture2D<float> gAmbientOcclusion : register(t5, space2);     // 8주차 SSAO
+
+cbuffer cbSsaoLighting : register(b0, space2)
+{
+    uint gAoEnabled;
+};
 
 // 화면 uv + 깊이 → 월드 위치
 // 기하 패스: 월드 → (x ViewProj) → 클립 → (÷ w) → NDC (x, y, 깊이)
@@ -239,6 +247,16 @@ float4 PS(VertexOut pin) : SV_Target
     if (gDebugMode == 2)
         return float4(shadowFactor[0].xxx, 1.0f);
 
+    // 8주차 SSAO: 간접광 근사(앰비언트, 보조 방향광 2개, 큐브맵 반사)에만 곱한다. 해(0번)는 그림자맵이 맡는다
+    //   보조 방향광 1·2 는 Luna 예제의 '하늘·지면에서 오는 빛' 흉내라 가려진 틈에는 덜 들어와야 맞다
+    //   앰비언트가 0.1 로 어두워서 앰비언트에만 곱하면 거의 안 보인다
+    float ao = (gAoEnabled != 0) ? gAmbientOcclusion.SampleLevel(gsamLinearClamp, pin.TexC, 0) : 1.0f;
+    if (gDebugMode == 8)
+        return float4(ao.xxx, 1.0f);
+    ambient *= ao;
+    shadowFactor[1] = ao;
+    shadowFactor[2] = ao;
+
     Material mat = { diffuseAlbedo, fresnelR0, shininess };
     float4 directLight = ComputeLighting(gLights, mat, posW, normalW, toEyeW, shadowFactor);
 
@@ -254,7 +272,7 @@ float4 PS(VertexOut pin) : SV_Target
         float4 reflectionColor = gCubeMap.Sample(gsamLinearWrap, r);
         reflectionColor.rgb = SRGBToLinear(reflectionColor.rgb);   // 큐브맵도 sRGB 텍스처
         float3 fresnelFactor = SchlickFresnelRoughness(fresnelR0, normalW, r, shininess);   // 거친 표면은 스치는 각도에서도 거울이 되지 않게
-        litColor.rgb += shininess * fresnelFactor * reflectionColor.rgb;
+        litColor.rgb += shininess * fresnelFactor * reflectionColor.rgb * ao;
     }
 
     litColor.rgb += emissive;

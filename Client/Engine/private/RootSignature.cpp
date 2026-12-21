@@ -243,6 +243,11 @@ CRootSignature* CRootSignature::CreateDeferredLightingRootSignature()
 	//         레지스터는 DefaultRS slot 9 와 같다 (Common.hlsl 의 gPointLights 하나를 Forward/Deferred 가 같이 쓴다)
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 2, 1, D3D12_SHADER_VISIBILITY_ALL);
 
+	// slot 8: 8주차 SSAO 결과 (t5, space2). 엔진 칸이 G-Buffer 와 떨어져 있어서 slot 0 테이블에 못 붙이고 따로
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 5, 2, 1, D3D12_SHADER_VISIBILITY_PIXEL);
+	// slot 9: 8주차 SSAO 켬/끔 (b0, space2) 루트 상수 1개
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 2, D3D12_SHADER_VISIBILITY_PIXEL, 1);
+
 	auto staticSamplers = GetStaticSamplers();
 
 	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
@@ -482,6 +487,41 @@ CRootSignature* CRootSignature::CreateBloomComputeRootSignature()
 		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
 	else
 		MSG_BOX("Failed to Serialize : BloomCompute RootSignature");
+
+	Safe_Release(signatureBlob);
+	Safe_Release(errBlob);
+
+	return this;
+}
+
+// 8주차 SSAO (Compute). SSAO.hlsl 은 PassCB 를 쓰려고 Common.hlsl 을 include 하고 자기 자원은 space3 에 둔다
+CRootSignature* CRootSignature::CreateSsaoRootSignature()
+{
+	Push(D3D12_ROOT_PARAMETER_TYPE_CBV, 1, 0, D3D12_SHADER_VISIBILITY_ALL);					// slot 0: b1 PassCB (gView, gProj, gInvProj)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, 3, 1, D3D12_SHADER_VISIBILITY_ALL);		// slot 1: t0 space3 깊이
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3, 1, D3D12_SHADER_VISIBILITY_ALL);		// slot 2: t1 space3 G-Buffer 노멀
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 3, 1, D3D12_SHADER_VISIBILITY_ALL);		// slot 3: t2 space3 AO 입력 (블러)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 0, 3, 1, D3D12_SHADER_VISIBILITY_ALL);		// slot 4: u0 space3 AO 출력
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 3, D3D12_SHADER_VISIBILITY_ALL, 8);	// slot 5: b0 space3 반지름·bias·대비·거리
+
+	auto staticSamplers = GetStaticSamplers();
+
+	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
+	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());
+	rootSignatureDesc.pParameters		= mParams.data();
+	rootSignatureDesc.NumStaticSamplers = static_cast<UINT>(staticSamplers.size());
+	rootSignatureDesc.pStaticSamplers	= staticSamplers.data();
+	rootSignatureDesc.Flags				= D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+	ID3DBlob* signatureBlob = nullptr;
+	ID3DBlob* errBlob = nullptr;
+	HRESULT hr = D3D12SerializeRootSignature(&rootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signatureBlob, &errBlob);
+	if (errBlob)
+		OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
+	if (SUCCEEDED(hr))
+		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
+	else
+		MSG_BOX("Failed to Serialize : SSAO RootSignature");
 
 	Safe_Release(signatureBlob);
 	Safe_Release(errBlob);
