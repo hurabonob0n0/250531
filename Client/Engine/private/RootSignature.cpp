@@ -345,6 +345,7 @@ CRootSignature* CRootSignature::CreateSmokeRootSignature()
 	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 3, 0, D3D12_SHADER_VISIBILITY_PIXEL, 1);		// slot 7: b3 점광원 개수 (Common.hlsl cbPointLights)
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 2, 1, D3D12_SHADER_VISIBILITY_PIXEL);					// slot 8: t2 space1 점광원 (머즐 플래시·폭발이 연기를 비춘다)
 	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 1, D3D12_SHADER_VISIBILITY_PIXEL);			// slot 9: t1 그림자맵 (나무·탱크 그림자가 연기 속에 빛줄기로)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 3, 1, D3D12_SHADER_VISIBILITY_PIXEL);			// slot 10: t4 space3 파임/밀림 (Texture3D RGBA16F, 탱크가 헤친 자리)
 
 	auto staticSamplers = GetStaticSamplers();
 	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
@@ -363,6 +364,34 @@ CRootSignature* CRootSignature::CreateSmokeRootSignature()
 		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
 	else
 		MSG_BOX("Failed to Serialize : Smoke RootSignature");
+
+	Safe_Release(signatureBlob);
+	Safe_Release(errBlob);
+	return this;
+}
+
+CRootSignature* CRootSignature::CreateSmokeCarveRootSignature()
+{
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 0, D3D12_SHADER_VISIBILITY_ALL, 12);	// slot 0: b0 격자 원점·칸 크기·크기·슬롯·dt·헤치는 것 수·초기화
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 0, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 1: t0 헤치는 것 (SmokeCarver, FrameResource 업로드 버퍼)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 0, 0, 1, D3D12_SHADER_VISIBILITY_ALL);				// slot 2: u0 파임/밀림 (RWTexture3D<float4>)
+
+	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
+	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());
+	rootSignatureDesc.pParameters		= mParams.data();
+	rootSignatureDesc.NumStaticSamplers = 0;
+	rootSignatureDesc.pStaticSamplers	= nullptr;
+	rootSignatureDesc.Flags				= D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+	ID3DBlob* signatureBlob = nullptr;
+	ID3DBlob* errBlob = nullptr;
+	HRESULT hr = D3D12SerializeRootSignature(&rootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signatureBlob, &errBlob);
+	if (errBlob)
+		OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
+	if (SUCCEEDED(hr))
+		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
+	else
+		MSG_BOX("Failed to Serialize : SmokeCarve RootSignature");
 
 	Safe_Release(signatureBlob);
 	Safe_Release(errBlob);

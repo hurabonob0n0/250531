@@ -47,9 +47,11 @@ Texture3D<float>  gSmokeVoxels : register(t0, space3);   // 순위 / 예산 (2 =
 Texture3D<float4> gSmokeNoise  : register(t1, space3);
 Texture2D<float>  gSceneDepth  : register(t2, space3);
 Texture2D<float4> gSmokeResult : register(t3, space3);   // 합성 패스만
+Texture3D<float4> gSmokeCarve  : register(t4, space3);   // 탱크가 헤친 자리: x 파인 정도, yzw 밀린 거리 (SmokeCarve.hlsl)
 
 static const float NOISE_SCALE  = 0.045f;    // 노이즈 한 주기 약 22m (Renderer.cpp 와 같게)
 static const float DETAIL_SCALE = 0.16f;     // 디테일 한 주기 약 6m
+static const float MULTI_SCATTER_GLOW = 0.16f;   // 연기 속 고른 빛 (해 + 하늘빛의 이만큼)
 
 struct VertexOut
 {
@@ -88,9 +90,13 @@ float2 SmokeShape(float3 p)
         if (any(g < 0.5f) || any(g > gGridSize - 0.5f))
             continue;
         const float3 uvw = float3(g.x / gGridSize.x, g.y / gGridSize.y, (g.z + s.Slot * gGridSize.z) / (gGridSize.z * MAX_SMOKES));
-        const float rank = gSmokeVoxels.SampleLevel(gsamLinearClamp, uvw, 0.f);
+        // 탱크가 헤친 자리 (절반 해상도지만 같은 0~1 좌표). 밀린 만큼 뒤쪽의 연기를 가져와 밀려난 것처럼 보이게
+        const float4 carve = gSmokeCarve.SampleLevel(gsamLinearClamp, uvw, 0.f);
+        const float3 g2 = clamp(g - carve.yzw / s.VoxelSize, 0.5f, gGridSize - 0.5f);
+        const float3 uvw2 = float3(g2.x / gGridSize.x, g2.y / gGridSize.y, (g2.z + s.Slot * gGridSize.z) / (gGridSize.z * MAX_SMOKES));
+        const float rank = gSmokeVoxels.SampleLevel(gsamLinearClamp, uvw2, 0.f);
         // 순위가 Growth 보다 작으면 채워짐. 경계는 예산의 18% 에 걸쳐 옅어진다 (가운데가 진하고 끝이 옅다)
-        const float d = saturate((s.Growth - rank) / 0.18f) * s.Density;
+        const float d = saturate((s.Growth - rank) / 0.18f) * s.Density * (1.f - smoothstep(0.15f, 0.85f, carve.x));
         if (d > result.x)
             result = float2(d, s.Erosion);
     }
@@ -233,8 +239,10 @@ float4 PS(VertexOut pin) : SV_Target
             const float skyT = lerp(0.2f, 1.f, exp(-UpOpticalDepth(p)));
 
             // 위상 함수 x 4π: 모든 방향으로 고르게 흩어질 때(등방) 1 이 되게 맞춘 값
+            // 마지막 항: 여러 번 튄 빛이 연기 속을 고르게 채운다 (방향·깊이 무관). 이게 없으면 연기 속에 들어갔을 때 거의 검다
             float3 light = sunColor * (sunT * SunShadow(p) * phase * 4.f * SMOKE_PI)
-                         + ambient * skyT;
+                         + ambient * skyT
+                         + (sunColor + ambient) * MULTI_SCATTER_GLOW;
             // 머즐 플래시·폭발 점광원 (그림자 없이, 가까운 것만 앞 8개)
             [loop] for (uint k = 0; k < gSmokeLightCount; ++k)
             {

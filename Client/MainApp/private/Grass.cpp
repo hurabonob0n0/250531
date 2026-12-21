@@ -266,10 +266,13 @@ void CGrass::LateTick(float fTimeDelta)
 }
 
 // 탱크마다 차체 사각형 하나 (PhysX chassisDims 3.8 x 9.6 m). 앞 방향 = STATE_LOOK, 전진/후진 = 지난 프레임 위치와 비교
+// 7주차: 같은 탱크를 연막 헤치기용 상자(SmokeCarver, 높이·속도 포함)로도 넘긴다
 void CGrass::Submit_Stampers(float fTimeDelta)
 {
 	GrassStamper stampers[MAX_GRASS_STAMPERS];
 	_uint count = 0;
+	SmokeCarver carvers[MAX_SMOKE_CARVERS];
+	_uint carverCount = 0;
 
 	const int tankCount = m_GameInstance->GetLayerSize("Tank");
 	if (static_cast<int>(m_PrevTankPos.size()) < tankCount)
@@ -289,14 +292,30 @@ void CGrass::Submit_Stampers(float fTimeDelta)
 		XMStoreFloat2(&fwd, vLook);
 
 		float moveSign = 0.f;
+		_float2 velocity(0.f, 0.f);
 		const _float2 prev = m_PrevTankPos[i];
 		if (prev.x != FLT_MAX)
 		{
 			const float along = (pos.x - prev.x) * fwd.x + (pos.y - prev.y) * fwd.y;
 			if (fabsf(along) > 0.0005f)
 				moveSign = (along > 0.f) ? 1.f : -1.f;
+			if (fTimeDelta > 1e-4f)
+				velocity = _float2((pos.x - prev.x) / fTimeDelta, (pos.y - prev.y) / fTimeDelta);
 		}
 		m_PrevTankPos[i] = pos;
+
+		if (carverCount < MAX_SMOKE_CARVERS)
+		{
+			// 높이: 탱크 원점에서 아래로 2m ~ 위로 3.2m (원점이 바닥이든 차체 중심이든 포탑까지 덮게)
+			SmokeCarver& c = carvers[carverCount++];
+			c.Center = _float3(pos.x, W._42 + 0.6f, pos.y);
+			c.HalfLength = 4.8f;
+			c.HalfWidth = 2.1f;
+			c.HalfHeight = 2.6f;
+			c.Forward = fwd;
+			c.Velocity = _float3(velocity.x, 0.f, velocity.y);
+			c.Pad = 0.f;
+		}
 
 		GrassStamper& s = stampers[count++];
 		s.Position = pos;
@@ -307,6 +326,7 @@ void CGrass::Submit_Stampers(float fTimeDelta)
 		s.MoveSign = moveSign;
 	}
 	m_RendererCom->Set_GrassStampers(stampers, count, fTimeDelta);
+	m_RendererCom->Set_SmokeCarvers(carvers, carverCount);
 }
 
 void CGrass::Render()

@@ -79,7 +79,7 @@
       [0 ~ SwapChainBufferCount-1]  백버퍼
       [그 뒤 RTV_ENGINE_RESERVED 칸] 엔진 오프스크린 RT: HDR 씬, Bloom 핑퐁 ...
 ---------------------------------------------------------------------------*/
-#define SRV_ENGINE_RESERVED     16
+#define SRV_ENGINE_RESERVED     24      // 7주차 연막 파임 텍스처로 16 → 24
 #define MAX_TEXTURE_COUNT       500
 #define SRV_HEAP_SIZE           (SRV_ENGINE_RESERVED + MAX_TEXTURE_COUNT)
 
@@ -97,19 +97,23 @@
 #define SRV_SLOT_SMOKE_NOISE    13      // 7주차 연막 3D 노이즈 SRV (시작할 때 Compute 로 한 번 만든다)
 #define SRV_SLOT_SMOKE_NOISE_UAV 14
 #define SRV_SLOT_SMOKE_RT       15      // 7주차 연막 레이마칭 결과 (절반 해상도 RT)
+#define SRV_SLOT_SMOKE_CARVE    16      // 7주차 연막 파임/밀림 Texture3D SRV (탱크가 지나간 자리, SmokeRS slot 10)
+#define SRV_SLOT_SMOKE_CARVE_UAV 17     //   같은 텍스처의 UAV (SmokeCarve.hlsl)
 
 #define TRACK_MAP_SIZE          3072    // 바퀴 자국 맵 한 변 텍셀 (풀 눌림 맵과 같은 600m 를 덮는다 → 약 0.2m 텍셀)
 #define TRACK_MAP_FORMAT        DXGI_FORMAT_R16G16B16A16_FLOAT    // x 진하기, yz 탱크 진행 방향, w 찍은 시각(초)
 
 // 7주차 볼류메트릭 연막 (CS2 방식: 복셀 플러드 필 + 레이마칭)
 #define MAX_SMOKES              4           // 동시에 떠 있는 연막 수. 복셀 텍스처를 z 방향으로 4칸 쌓는다
-#define SMOKE_GRID_X            64          // 연막 하나의 복셀 격자 (x, y=높이, z)
-#define SMOKE_GRID_Y            24
-#define SMOKE_GRID_Z            64
-#define SMOKE_VOXEL_SIZE        0.5f        // 복셀 한 칸 (m) → 격자 32 x 12 x 32 m
+#define SMOKE_GRID_X            80          // 연막 하나의 복셀 격자 (x, y=높이, z)
+#define SMOKE_GRID_Y            40
+#define SMOKE_GRID_Z            80
+#define SMOKE_VOXEL_SIZE        0.5f        // 복셀 한 칸 (m) → 격자 40 x 20 x 40 m (내리막·골짜기로 12m 까지 흘러갈 자리)
 #define SMOKE_VOXEL_BUDGET      14000       // 연막 하나가 채우는 복셀 수 (부피 1,750 m^3). 막힌 곳이 있으면 열린 쪽으로 더 퍼진다
 #define SMOKE_NOISE_SIZE        128         // 반복되는 3D 노이즈 한 변
 #define MAX_SMOKE_HOLES         16          // 포탄·폭발이 뚫은 구멍 (캡슐)
+#define MAX_SMOKE_CARVERS       16          // 연막을 헤치는 것 (탱크) 최대 수
+#define SMOKE_CARVE_DIV         2           // 파임 격자 = 복셀 격자 / 2 (1m 칸, 40 x 20 x 40)
 
 #define RTV_ENGINE_RESERVED     8
 

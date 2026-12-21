@@ -42,9 +42,10 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_RootSignatureMgr->Register("DeferredLightingRS", CRootSignature::Create()->CreateDeferredLightingRootSignature());
 	m_RootSignatureMgr->Register("CullRS", CRootSignature::Create()->CreateCullRootSignature());	// GPU 주도 렌더링 3단계 (compute)
 	m_RootSignatureMgr->Register("CullDebugRS", CRootSignature::Create()->CreateCullDebugRootSignature());	// 3단계 경계 구 디버그 보기
-	m_RootSignatureMgr->Register("TrampleRS", CRootSignature::Create()->CreateTrampleRootSignature());
+	m_RootSignatureMgr->Register("TrampleRS", CRootSignature::Create()->CreateTrampleRootSignature());		// 6주차 풀 눌림 맵 (compute)
 	m_RootSignatureMgr->Register("SmokeRS", CRootSignature::Create()->CreateSmokeRootSignature());			// 7주차 볼류메트릭 연막
-	m_RootSignatureMgr->Register("SmokeNoiseRS", CRootSignature::Create()->CreateSmokeNoiseRootSignature());	// 7주차 연막 노이즈 (compute, 한 번)	// 6주차 풀 눌림 맵 (compute)
+	m_RootSignatureMgr->Register("SmokeNoiseRS", CRootSignature::Create()->CreateSmokeNoiseRootSignature());	// 7주차 연막 노이즈 (compute, 한 번)
+	m_RootSignatureMgr->Register("SmokeCarveRS", CRootSignature::Create()->CreateSmokeCarveRootSignature());	// 7주차 탱크가 연막을 헤침 (compute, 매 프레임)
 
 	//ShaderMgr
 	m_ShaderMgr = CShader_Mgr::Get_Instance();
@@ -132,6 +133,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_ShaderMgr->AddShader("SmokePS", CShader::ST_PS, L"../bin/Shaders1/Smoke.hlsl", nullptr);
 		m_ShaderMgr->AddShader("SmokeCompositePS", CShader::ST_PS, L"../bin/Shaders1/Smoke.hlsl", compositeDefines);
 		m_ShaderMgr->AddShader("SmokeNoiseCS", CShader::ST_CS, L"../bin/Shaders1/SmokeNoise.hlsl", nullptr);
+		m_ShaderMgr->AddShader("SmokeCarveCS", CShader::ST_CS, L"../bin/Shaders1/SmokeCarve.hlsl", nullptr);
 	}
 
 	//PSOMgr
@@ -487,6 +489,8 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 			Create_PSO());
 		m_PSOMgr->AddPSO("SmokeNoisePSO", CPSO::Create()->Create_ComputePSO(
 			m_RootSignatureMgr->Get("SmokeNoiseRS"), m_ShaderMgr->GetShaderObj("SmokeNoiseCS")));
+		m_PSOMgr->AddPSO("SmokeCarvePSO", CPSO::Create()->Create_ComputePSO(
+			m_RootSignatureMgr->Get("SmokeCarveRS"), m_ShaderMgr->GetShaderObj("SmokeCarveCS")));
 	}
 
 	//Renderer

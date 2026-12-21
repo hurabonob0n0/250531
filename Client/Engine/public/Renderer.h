@@ -106,6 +106,7 @@ public:
 	/* 포탄이 지나간 선분 / 폭발 구(a == b) 둘레를 잠깐 비운다. id 가 같고 막 만든 구멍이면 이어 붙인다 (포탄 하나 = 구멍 하나). 연막 밖이면 무시 */
 	void Add_SmokeHole(unsigned long long id, const _float3& a, const _float3& b, float radius);
 	void Clear_Smokes();
+	void Set_SmokeCarvers(const SmokeCarver* pCarvers, _uint count);	// 7주차: 이번 프레임에 연막을 헤치는 탱크들 (CGrass 가 매 프레임)
 
 private:
 	vector<CRenderObject*> m_vRenderObjects[RG_END];
@@ -193,7 +194,7 @@ private:
 	};
 	SMOKE						m_Smokes[MAX_SMOKES];
 	SMOKE_HOLE					m_SmokeHoles[MAX_SMOKE_HOLES];
-	ID3D12Resource*				m_SmokeVoxelTex = nullptr;		// Texture3D R16F (64 x 24 x 64·MAX_SMOKES): 플러드 필 순위 / 예산 (2 = 빈 칸)
+	ID3D12Resource*				m_SmokeVoxelTex = nullptr;		// Texture3D R16F (80 x 40 x 80·MAX_SMOKES): 플러드 필 순위 / 예산 (2 = 빈 칸)
 	ID3D12Resource*				m_SmokeVoxelUpload = nullptr;	// 업로드 힙: 슬롯마다 구역 (행 256B 정렬). 연막이 터질 때 CPU 가 쓴다
 	BYTE*						m_SmokeUploadMapped = nullptr;
 	D3D12_RESOURCE_STATES		m_SmokeVoxelState = D3D12_RESOURCE_STATE_COPY_DEST;
@@ -204,6 +205,14 @@ private:
 	_uint						m_SmokeActiveCount = 0;			// 상태 콘솔
 	float						m_LastSmokeFillMs = 0.f;		// 상태 콘솔: 마지막 플러드 필 CPU 시간
 	_uint						m_LastSmokeFilled = 0;
+	_uint						m_SmokeSpawnSerial = 0;			// 던진 횟수: 플러드 필 흔들기 씨앗 (던질 때마다 모양이 조금씩 다르게)
+	float						m_LastSmokeDrop = 0.f;			// 상태 콘솔: 마지막 연막이 흘러내린 깊이 (터진 높이 - 가장 낮은 채운 칸)
+	SmokeCarver					m_SmokeCarvers[MAX_SMOKE_CARVERS] = {};
+	_uint						m_SmokeCarverCount = 0;
+	ID3D12Resource*				m_SmokeCarveTex = nullptr;		// Texture3D RGBA16F (40 x 20 x 40·MAX_SMOKES): x 파인 정도, yzw 밀린 거리(m)
+	D3D12_RESOURCE_STATES		m_SmokeCarveState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+	_uint						m_SmokeCarveResetMask = 0;		// 새 연막 슬롯: 다음 Compute 에서 0 으로
+	float						m_SmokeCarveLastTime = -1.f;
 
 private:
 	class CGameInstance* m_GameInstance;
@@ -230,7 +239,8 @@ private:
 	void Create_TrackMarkMap();		// 6주차: 바퀴 자국 텍스처 + SRV/UAV (Set_GrassField 에서)
 	void Dispatch_TrackMarks();		// 6주차: 탱크마다 차체 둘레 사각형만 Dispatch → 궤도 밑 텍셀에 자국
 	bool Create_SmokeResources();	// 7주차: 처음 연막이 터질 때 복셀·노이즈 텍스처, 업로드 버퍼, 절반 해상도 RT
-	void Prepare_Smoke();			// 7주차: 노이즈 생성(한 번) + 새 연막 복셀 복사. 컬링 다음, 그래픽 패스 전
+	void Prepare_Smoke();			// 7주차: 노이즈 생성(한 번) + 새 연막 복셀 복사 + 탱크가 헤친 자리(매 프레임). 컬링 다음, 그래픽 패스 전
+	void Dispatch_SmokeCarve();		// 7주차: 파임/밀림 Compute (회복 + 탱크 상자로 다시 파기)
 	void Render_Smoke(UINT pointLightCount);	// 7주차: 레이마칭(절반 해상도) → 깊이 맞춰 HDR RT 에 합성. 스카이 다음, 반투명 전
 	void Release_Smoke();
 	void Bind_ObjectBuffer();		// DefaultRS slot 12: this frame object buffer, slot 13: object base = 0, slot 14: track deform buffer

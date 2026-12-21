@@ -3,7 +3,7 @@
 #include "GameInstance.h"
 #include "FrameResourceMgr.h"
 #include "VIBuffer.h"
-#include <queue>
+#include "SmokeFloodFill.h"
 
 static int DebugMode = 0;
 
@@ -1432,8 +1432,8 @@ void CRenderer::Update_StatusConsole()
     swprintf_s(lines[n++], L" 경계 구 보기    [Z] / 고정 [Q] : %s / %s", ShowCullSpheres ? L"켬 (초록 그려짐, 빨강 잘림)" : L"끔", FreezeCulling ? L"컬링 카메라 고정 (노란 절두체)" : L"카메라 따라감");
     {
         static const wchar_t* smokeViewNames[3] = { L"보통", L"복셀만 (플러드 필 결과, 노이즈 없음)", L"끔" };
-        swprintf_s(lines[n++], L" 연막 [E 던지기] / 보기 [F6]   : %u개 / %s  (마지막 플러드 필 %u칸, CPU %.2f ms)",
-            m_SmokeActiveCount, smokeViewNames[SmokeView], m_LastSmokeFilled, m_LastSmokeFillMs);
+        swprintf_s(lines[n++], L" 연막 [E 던지기] / 보기 [F6]   : %u개 / %s  (마지막 플러드 필 %u칸, 흘러내림 %.1f m, CPU %.2f ms)",
+            m_SmokeActiveCount, smokeViewNames[SmokeView], m_LastSmokeFilled, m_LastSmokeDrop, m_LastSmokeFillMs);
     }
     swprintf_s(lines[n++], L" [측정] CPU 작업              : %.3f ms  (Render 기록 %.3f, 제출 정리 %.3f ms)", s_AvgCpuMs, s_AvgRenderMs, s_AvgBuildMs);
     if (!s_MeasureText.empty())
@@ -1863,8 +1863,9 @@ CRenderer* CRenderer::Create(ID3D12Device* pDevice, ID3D12GraphicsCommandList* p
 #pragma region VolumetricSmoke
 /*----------------------------------------------------------------------------
 	7주차 볼류메트릭 연막 (CS2 연막탄 방식)
-	(1) 터질 때 CPU: 연막 둘레 64 x 24 x 64 복셀(0.5m)에서 다익스트라 플러드 필. 땅 밑 칸은 막힘.
+	(1) 터질 때 CPU: 연막 둘레 80 x 40 x 80 복셀(0.5m)에서 다익스트라 플러드 필. 땅 밑·연막 자리의 탱크는 막힘.
 	    꺼낸 순서 = 순위. 예산(SMOKE_VOXEL_BUDGET 칸)까지만 채운다 → 언덕에 막히면 열린 쪽으로 더 퍼진다 (부피가 그대로)
+	    비용에 "땅에서 뜬 높이"와 "내리막"을 넣어 지형을 따라 깔리고 골짜기로 흘러내린다. 던질 때마다 씨앗이 달라 모양도 조금씩 다르다
 	    순위 / 예산 을 Texture3D(R16F)의 그 연막 칸에 올린다 (업로드 힙 → 다음 Render() 에서 복사 한 번)
 	(2) 매 프레임 GPU: 절반 해상도 풀스크린 레이마칭 (Smoke.hlsl). 레이는 연막 상자 안에서만 걷는다.
 	    밀도 = (Growth - 순위) 로 퍼지는 모양 + 3D 노이즈로 휘고 깎기 + 포탄 구멍(캡슐)
@@ -1873,24 +1874,18 @@ CRenderer* CRenderer::Create(ID3D12Device* pDevice, ID3D12GraphicsCommandList* p
 ----------------------------------------------------------------------------*/
 namespace
 {
-    const UINT  SMOKE_ROW_PITCH    = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;     // 한 행 64 x 2B = 128B → 복사 규칙상 256B 로 띄운다
+    const UINT  SMOKE_ROW_PITCH    = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;     // 한 행 80 x 2B = 160B → 복사 규칙상 256B 로 띄운다
     const UINT  SMOKE_SLICE_PITCH  = SMOKE_ROW_PITCH * SMOKE_GRID_Y;
-    const UINT  SMOKE_SLOT_BYTES   = SMOKE_SLICE_PITCH * SMOKE_GRID_Z;      // 393,216B (512B 정렬)
+    const UINT  SMOKE_SLOT_BYTES   = SMOKE_SLICE_PITCH * SMOKE_GRID_Z;      // 819,200B (512B 정렬)
+    static_assert((SMOKE_ROW_PITCH * SMOKE_GRID_Y * SMOKE_GRID_Z) % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT == 0, "연막 슬롯 오프셋이 512B 정렬이 아님");
     const float SMOKE_GROW_SECONDS = 2.5f;      // 다 퍼지는 데 걸리는 시간
     const float SMOKE_FADE_START   = 17.f;      // 이때부터 옅어져서
     const float SMOKE_LIFETIME     = 22.f;      // 이때 사라진다
-    const float SMOKE_BELOW_GROUND = 5.f;       // 격자 바닥 = 터진 높이 - 5m (내리막으로 흘러갈 여유)
     const float SMOKE_HOLE_SECONDS = 3.2f;      // 구멍이 다시 메워지는 시간
-
     float SmokeSmoothstep(float a, float b, float x)
     {
         const float t = min(max((x - a) / (b - a), 0.f), 1.f);
         return t * t * (3.f - 2.f * t);
-    }
-    float SmokeHash01(uint32_t v)
-    {
-        v ^= v >> 16; v *= 0x7feb352du; v ^= v >> 15; v *= 0x846ca68bu; v ^= v >> 16;
-        return static_cast<float>(v & 0xFFFFFFu) / 16777216.f;
     }
     // 선분 a-b 가 상자와 겹치나 (슬랩 검사)
     bool SmokeSegmentHitsBox(const _float3& a, const _float3& b, const _float3& bmin, const _float3& bmax)
@@ -1931,13 +1926,19 @@ bool CRenderer::Create_SmokeResources()
     const CD3DX12_RESOURCE_DESC uploadDesc = CD3DX12_RESOURCE_DESC::Buffer(static_cast<UINT64>(SMOKE_SLOT_BYTES) * MAX_SMOKES);
     const CD3DX12_RESOURCE_DESC noiseDesc = CD3DX12_RESOURCE_DESC::Tex3D(DXGI_FORMAT_R8G8B8A8_UNORM,
         SMOKE_NOISE_SIZE, SMOKE_NOISE_SIZE, SMOKE_NOISE_SIZE, 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    // 파임/밀림: 복셀 격자의 절반 해상도(1m 칸). 같은 0~1 좌표로 읽으니 셰이더는 복셀과 같은 uvw 를 쓴다
+    const CD3DX12_RESOURCE_DESC carveDesc = CD3DX12_RESOURCE_DESC::Tex3D(DXGI_FORMAT_R16G16B16A16_FLOAT,
+        SMOKE_GRID_X / SMOKE_CARVE_DIV, SMOKE_GRID_Y / SMOKE_CARVE_DIV, (SMOKE_GRID_Z / SMOKE_CARVE_DIV) * MAX_SMOKES, 1,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
 
     if (FAILED(m_Device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &voxelDesc,
             D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_SmokeVoxelTex)))
         || FAILED(m_Device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &uploadDesc,
             D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&m_SmokeVoxelUpload)))
         || FAILED(m_Device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &noiseDesc,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_SmokeNoiseTex))))
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_SmokeNoiseTex)))
+        || FAILED(m_Device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &carveDesc,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_SmokeCarveTex))))
     {
         MSG_BOX("Failed to Create : Smoke resources");
         Release_Smoke();
@@ -1947,6 +1948,8 @@ bool CRenderer::Create_SmokeResources()
     m_SmokeVoxelUpload->Map(0, &noRead, reinterpret_cast<void**>(&m_SmokeUploadMapped));    // 끝날 때까지 열어 둔다
     m_SmokeVoxelState = D3D12_RESOURCE_STATE_COPY_DEST;
     m_SmokeNoiseReady = false;
+    m_SmokeCarveState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    m_SmokeCarveResetMask = (1u << MAX_SMOKES) - 1;
 
     D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
     srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -1963,6 +1966,11 @@ bool CRenderer::Create_SmokeResources()
     uav.Texture3D.WSize = SMOKE_NOISE_SIZE;
     m_Device->CreateUnorderedAccessView(m_SmokeNoiseTex, nullptr, &uav, m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_SMOKE_NOISE_UAV));
     // (SRV_SLOT_SMOKE_VOXEL_UAV 칸은 비워 둔다: 나중에 플러드 필을 GPU 로 옮기면 쓴다)
+    srv.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    m_Device->CreateShaderResourceView(m_SmokeCarveTex, &srv, m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_SMOKE_CARVE));
+    uav.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    uav.Texture3D.WSize = (SMOKE_GRID_Z / SMOKE_CARVE_DIV) * MAX_SMOKES;
+    m_Device->CreateUnorderedAccessView(m_SmokeCarveTex, nullptr, &uav, m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_SMOKE_CARVE_UAV));
 
     const FLOAT clear[4] = { 0.f, 0.f, 0.f, 1.f };
     m_SmokeTarget = CRenderTarget::Create((m_GameInstance->Get_ClientWidth() + 1) / 2, (m_GameInstance->Get_ClientHeight() + 1) / 2,
@@ -1979,6 +1987,7 @@ void CRenderer::Release_Smoke()
     Safe_Release(m_SmokeVoxelUpload);
     Safe_Release(m_SmokeVoxelTex);
     Safe_Release(m_SmokeNoiseTex);
+    Safe_Release(m_SmokeCarveTex);
     Safe_Release(m_SmokeTarget);
 }
 
@@ -2002,76 +2011,34 @@ _int CRenderer::Spawn_Smoke(const _float3& center, const std::function<float(flo
 
     const int GX = SMOKE_GRID_X, GY = SMOKE_GRID_Y, GZ = SMOKE_GRID_Z;
     const float vs = SMOKE_VOXEL_SIZE;
-    smoke.Origin = _float3(center.x - GX * vs * 0.5f, center.y - SMOKE_BELOW_GROUND, center.z - GZ * vs * 0.5f);
 
-    // (1) 기둥마다 지면 높이 → 복셀 중심이 땅 밑이면 막힌 칸
-    std::vector<float> ground(static_cast<size_t>(GX) * GZ);
-    for (int z = 0; z < GZ; ++z)
-        for (int x = 0; x < GX; ++x)
-            ground[static_cast<size_t>(z) * GX + x] = groundHeight(smoke.Origin.x + (x + 0.5f) * vs, smoke.Origin.z + (z + 0.5f) * vs);
-    auto Index = [&](int x, int y, int z) { return (z * GY + y) * GX + x; };
-    auto Solid = [&](int x, int y, int z) { return smoke.Origin.y + (y + 0.5f) * vs < ground[static_cast<size_t>(z) * GX + x]; };
-
-    // (2) 다익스트라. 비용 = 거리, 위로 가는 칸은 1.8배 (연기가 옆으로 퍼지고 위로는 덜 솟게), 아래로는 0.85배 (골짜기로 흘러내림)
-    //     칸마다 +-17% 흔들어서 모양이 완벽한 반구가 되지 않게
-    const int total = GX * GY * GZ;
-    std::vector<float> cost(total, FLT_MAX);
-    std::vector<uint8_t> done(total, 0);
-    std::vector<float> rank(total, 2.f);       // 2 = 빈 칸 (셰이더는 Growth <= 1 이라 절대 안 채운다)
-    using Node = std::pair<float, int>;
-    std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
-
-    int sx = GX / 2, sz = GZ / 2, sy = 1;
-    while (sy < GY - 2 && Solid(sx, sy, sz))
-        ++sy;
-    const int seed = Index(sx, sy, sz);
-    cost[seed] = 0.f;
-    open.push({ 0.f, seed });
-
-    const _uint budget = SMOKE_VOXEL_BUDGET;
-    _uint filled = 0;
-    int minX = GX, minY = GY, minZ = GZ, maxX = -1, maxY = -1, maxZ = -1;
-    while (!open.empty() && filled < budget)
+    // (1) 플러드 필 (SmokeFloodFill.cpp: 확인 도구 Tools/SmokeFillViewer 와 같은 코드).
+    //     그 순간 서 있는 탱크(풀 눌림 도장과 같은 목록)는 막는 것으로 → 연기가 탱크를 돌아서 퍼진다
+    SmokeFillBlocker blockers[MAX_GRASS_STAMPERS];
+    for (_uint i = 0; i < m_GrassStamperCount; ++i)
     {
-        const Node node = open.top();
-        open.pop();
-        const int idx = node.second;
-        if (done[idx])
-            continue;
-        done[idx] = 1;
-        rank[idx] = static_cast<float>(filled) / budget;
-        ++filled;
-
-        const int x = idx % GX, y = (idx / GX) % GY, z = idx / (GX * GY);
-        minX = min(minX, x); maxX = max(maxX, x);
-        minY = min(minY, y); maxY = max(maxY, y);
-        minZ = min(minZ, z); maxZ = max(maxZ, z);
-
-        for (int dz = -1; dz <= 1; ++dz)
-            for (int dy = -1; dy <= 1; ++dy)
-                for (int dx = -1; dx <= 1; ++dx)
-                {
-                    if (dx == 0 && dy == 0 && dz == 0)
-                        continue;
-                    const int nx = x + dx, ny = y + dy, nz = z + dz;
-                    if (nx < 1 || ny < 1 || nz < 1 || nx > GX - 2 || ny > GY - 2 || nz > GZ - 2)
-                        continue;       // 바깥 한 겹은 늘 빈 칸 (텍스처 필터가 옆 슬롯을 섞지 않게)
-                    if (Solid(nx, ny, nz))
-                        continue;
-                    const int nidx = Index(nx, ny, nz);
-                    if (done[nidx])
-                        continue;
-                    const float vy = (dy > 0) ? 1.8f : 0.85f;
-                    const float stepLen = sqrtf(static_cast<float>(dx * dx + dz * dz) + dy * dy * vy * vy)
-                        * (0.83f + 0.34f * SmokeHash01(static_cast<uint32_t>(nidx) * 747796405u + slot * 2891336453u));
-                    const float c = node.first + stepLen;
-                    if (c < cost[nidx])
-                    {
-                        cost[nidx] = c;
-                        open.push({ c, nidx });
-                    }
-                }
+        const GrassStamper& st = m_GrassStampers[i];
+        blockers[i] = { st.Position.x, st.Position.y, st.Forward.x, st.Forward.y, st.HalfLength, st.HalfWidth };
     }
+    SmokeFillDesc desc;
+    desc.CenterX = center.x; desc.CenterY = center.y; desc.CenterZ = center.z;
+    desc.GridX = GX; desc.GridY = GY; desc.GridZ = GZ;
+    desc.VoxelSize = vs;
+    desc.Budget = SMOKE_VOXEL_BUDGET;
+    desc.Seed = ++m_SmokeSpawnSerial;
+    desc.Ground = groundHeight;
+    desc.Blockers = blockers;
+    desc.BlockerCount = m_GrassStamperCount;
+    SmokeFillResult fill;
+    if (!Smoke_FloodFill(desc, fill))
+        return -1;
+    smoke.Origin = _float3(fill.OriginX, fill.OriginY, fill.OriginZ);
+    const std::vector<float>& rank = fill.Rank;
+    auto Index = [&](int x, int y, int z) { return (z * GY + y) * GX + x; };
+    const int minX = fill.MinCell[0], minY = fill.MinCell[1], minZ = fill.MinCell[2];
+    const int maxX = fill.MaxCell[0], maxY = fill.MaxCell[1], maxZ = fill.MaxCell[2];
+    const _uint filled = fill.Filled;
+    m_LastSmokeDrop = fill.Drop;
 
     // (3) 순위를 half 로 바꿔 업로드 버퍼의 이 슬롯 구역에 (행 256B 간격)
     BYTE* dst = m_SmokeUploadMapped + static_cast<size_t>(slot) * SMOKE_SLOT_BYTES;
@@ -2091,6 +2058,7 @@ _int CRenderer::Spawn_Smoke(const _float3& center, const std::function<float(flo
     smoke.SpawnTime = m_GrassTime;
     smoke.Active = true;
     m_SmokeUploadMask |= 1u << slot;
+    m_SmokeCarveResetMask |= 1u << slot;      // 지난 연막이 남긴 파임은 지운다
 
     QueryPerformanceCounter(&t1);
     QueryPerformanceFrequency(&freq);
@@ -2148,7 +2116,12 @@ void CRenderer::Clear_Smokes()
 
 void CRenderer::Prepare_Smoke()
 {
-    if (m_SmokeVoxelTex == nullptr || (m_SmokeNoiseReady && m_SmokeUploadMask == 0))
+    if (m_SmokeVoxelTex == nullptr)
+        return;
+    bool anyActive = false;
+    for (const SMOKE& s : m_Smokes)
+        anyActive |= s.Active;
+    if (m_SmokeNoiseReady && m_SmokeUploadMask == 0 && !anyActive)
         return;
 
     m_GameInstance->Set_DescriptorHeap();       // UAV 테이블 (그림자 패스보다 앞이라 아직 안 걸려 있다)
@@ -2190,12 +2163,66 @@ void CRenderer::Prepare_Smoke()
         m_SmokeVoxelState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         m_SmokeUploadMask = 0;
     }
+
+    if (anyActive)
+        Dispatch_SmokeCarve();
+}
+
+void CRenderer::Set_SmokeCarvers(const SmokeCarver* pCarvers, _uint count)
+{
+    m_SmokeCarverCount = min(count, static_cast<_uint>(MAX_SMOKE_CARVERS));
+    if (pCarvers != nullptr && m_SmokeCarverCount > 0)
+        memcpy(m_SmokeCarvers, pCarvers, sizeof(SmokeCarver) * m_SmokeCarverCount);
+}
+
+// 탱크가 연막을 헤친 자리: 칸마다 (1) 파인 정도는 4.5초에 걸쳐 다시 차고, 밀린 거리는 지수로 줄어든다
+// (2) 탱크 차체 상자 안(+0.9m 부드럽게)은 다시 파고, 움직이면 상자 둘레 3m 를 바깥·진행 방향으로 민다.
+// 연막마다 40 x 20 x 40 = 32,000 스레드 (PIX "Smoke Carve")
+void CRenderer::Dispatch_SmokeCarve()
+{
+    if (m_SmokeCarveTex == nullptr)
+        return;
+    const float now = m_GrassTime;
+    const float dt = (m_SmokeCarveLastTime < 0.f) ? 0.f : min(max(now - m_SmokeCarveLastTime, 0.f), 0.1f);
+    m_SmokeCarveLastTime = now;
+
+    CFrameResource* pFrame = m_GameInstance->Get_Current_FrameResource();
+    if (m_SmokeCarverCount > 0)
+        pFrame->m_SmokeCarverBuffer->CopyRange(0, m_SmokeCarvers, m_SmokeCarverCount);
+
+    CScopedGpuEvent gpuEvent(m_CommandList, L"Smoke Carve");
+    if (m_SmokeCarveState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+        m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_SmokeCarveTex,
+            m_SmokeCarveState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+    m_CommandList->SetComputeRootSignature(m_GameInstance->GetRootSignature("SmokeCarveRS"));
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SmokeCarvePSO"));
+    m_CommandList->SetComputeRootShaderResourceView(1, pFrame->m_SmokeCarverBuffer->Resource()->GetGPUVirtualAddress());
+    m_CommandList->SetComputeRootDescriptorTable(2, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_SMOKE_CARVE_UAV));
+
+    const UINT CX = SMOKE_GRID_X / SMOKE_CARVE_DIV, CY = SMOKE_GRID_Y / SMOKE_CARVE_DIV, CZ = SMOKE_GRID_Z / SMOKE_CARVE_DIV;
+    struct CARVE_CONSTANTS { _float3 Origin; float Cell; UINT DimX, DimY, DimZ, Slot; float Dt; UINT CarverCount; UINT Reset; float Pad; };
+    for (UINT slot = 0; slot < MAX_SMOKES; ++slot)
+    {
+        const SMOKE& s = m_Smokes[slot];
+        const bool reset = (m_SmokeCarveResetMask & (1u << slot)) != 0;
+        if (!s.Active && !reset)
+            continue;
+        CARVE_CONSTANTS cc{ s.Origin, SMOKE_VOXEL_SIZE * SMOKE_CARVE_DIV, CX, CY, CZ, slot, dt,
+            s.Active ? m_SmokeCarverCount : 0u, reset ? 1u : 0u, 0.f };
+        m_CommandList->SetComputeRoot32BitConstants(0, 12, &cc, 0);
+        m_CommandList->Dispatch((CX + 3) / 4, (CY + 3) / 4, (CZ + 3) / 4);     // numthreads(4,4,4)
+    }
+    m_SmokeCarveResetMask = 0;
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_SmokeCarveTex,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+    m_SmokeCarveState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 }
 
 void CRenderer::Render_Smoke(UINT pointLightCount)
 {
     m_SmokeActiveCount = 0;
-    if (m_SmokeVoxelTex == nullptr || !m_SmokeNoiseReady || m_SmokeVoxelState != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+    if (m_SmokeVoxelTex == nullptr || !m_SmokeNoiseReady || m_SmokeVoxelState != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+        || m_SmokeCarveState != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
         return;
 
     // 연막마다 지금 상태 (퍼짐 → 유지 → 옅어짐)
@@ -2279,6 +2306,7 @@ void CRenderer::Render_Smoke(UINT pointLightCount)
     m_CommandList->SetGraphicsRoot32BitConstant(7, cb.PointLightCount, 0);
     m_CommandList->SetGraphicsRootShaderResourceView(8, pFrame->m_PointLightBuffer->Resource()->GetGPUVirtualAddress());
     m_CommandList->SetGraphicsRootDescriptorTable(9, m_GameInstance->m_ShadowMap->mhGpuSrv);
+    m_CommandList->SetGraphicsRootDescriptorTable(10, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_SMOKE_CARVE));
     m_CommandList->DrawInstanced(3, 1, 0, 0);
 
     // (2) 합성: 전체 해상도 HDR RT 에. 결과 = 씬 x 투과율 + 산란광 (깊이가 비슷한 절반 해상도 텍셀만 섞는다)

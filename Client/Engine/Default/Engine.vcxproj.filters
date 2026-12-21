@@ -195,6 +195,9 @@
     <ClInclude Include="..\public\Renderer.h">
       <Filter>02.Utilities\00.Component\02.Renderer</Filter>
     </ClInclude>
+    <ClInclude Include="..\public\SmokeFloodFill.h">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClInclude>
     <ClInclude Include="..\public\RootSignatureMgr.h">
       <Filter>01.System\04.RootSignature\RootSignatureMgr</Filter>
     </ClInclude>
@@ -345,6 +348,9 @@
       <Filter>03.GameObject\00.RenderObject</Filter>
     </ClCompile>
     <ClCompile Include="..\private\Renderer.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\SmokeFloodFill.cpp">
       <Filter>02.Utilities\00.Component\02.Renderer</Filter>
     </ClCompile>
     <ClCompile Include="..\private\RootSignature.cpp">

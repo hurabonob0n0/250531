@@ -34,9 +34,10 @@ public:
 	// 1 = root SRV t0 (cull instances), 2 = root UAV u0 (indirect args, raw), 3 = root UAV u1 (visible object indices)
 	CRootSignature* CreateCullRootSignature();
 	CRootSignature* CreateCullDebugRootSignature();	// debug view of culling bounding spheres (graphics)
-	CRootSignature* CreateTrampleRootSignature();
+	CRootSignature* CreateTrampleRootSignature();		// week 6 grass: trample map compute (recover + tank footprints)
 	CRootSignature* CreateSmokeRootSignature();			// week 7 volumetric smoke: raymarch + composite (graphics, fullscreen)
-	CRootSignature* CreateSmokeNoiseRootSignature();	// week 7: tileable 3D noise, generated once (compute)	// week 6 grass: trample map compute (recover + tank footprints)
+	CRootSignature* CreateSmokeCarveRootSignature();	// week 7: tanks carve / push the smoke (compute, every frame)
+	CRootSignature* CreateSmokeNoiseRootSignature();	// week 7: tileable 3D noise, generated once (compute)
 	 
 	vector<D3D12_ROOT_PARAMETER>	mParams{};
 	vector<D3D12_DESCRIPTOR_RANGE>	mRanges{};

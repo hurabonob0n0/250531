@@ -64,6 +64,7 @@ public:
     CUploadBuffer<CullInstance>* m_CullInstanceBuffer = nullptr;    // culling CS input (t0 of CullRS), MAX_CULL_INSTANCES. m_IndirectArgBuffer is now the template (InstanceCount 0)
     CUploadBuffer<SmokeConstants>* m_SmokeCB = nullptr;     // week 7 volumetric smoke: per-frame constants (SmokeRS slot 0, b0 space3)
     CUploadBuffer<GrassStamper>* m_GrassStamperBuffer = nullptr;    // week 6 grass: tanks pressing the grass this frame (t0 of TrampleRS), MAX_GRASS_STAMPERS
+    CUploadBuffer<SmokeCarver>* m_SmokeCarverBuffer = nullptr;      // week 7 smoke: tanks pushing through smoke this frame (t0 of SmokeCarveRS), MAX_SMOKE_CARVERS
 
 private:
     ID3D12Resource* m_GpuArgBuffer = nullptr;

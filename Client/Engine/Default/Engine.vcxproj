@@ -52,6 +52,7 @@
     <ClInclude Include="..\public\Random_Manager.h" />
     <ClInclude Include="..\public\RawInput.h" />
     <ClInclude Include="..\public\Renderer.h" />
+    <ClInclude Include="..\public\SmokeFloodFill.h" />
     <ClInclude Include="..\public\RenderObject.h" />
     <ClInclude Include="..\public\RootSignature.h" />
     <ClInclude Include="..\public\RootSignatureMgr.h" />
@@ -110,6 +111,7 @@
     <ClCompile Include="..\private\Random_Manager.cpp" />
     <ClCompile Include="..\private\RawInput.cpp" />
     <ClCompile Include="..\private\Renderer.cpp" />
+    <ClCompile Include="..\private\SmokeFloodFill.cpp" />
     <ClCompile Include="..\private\RenderObject.cpp" />
     <ClCompile Include="..\private\RootSignature.cpp" />
     <ClCompile Include="..\private\RootSignatureMgr.cpp" />

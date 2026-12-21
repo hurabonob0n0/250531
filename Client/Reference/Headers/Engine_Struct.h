@@ -125,6 +125,19 @@ namespace Engine
 	};
 	static_assert(sizeof(SmokeConstants) == 32 * MAX_SMOKES + 32 * MAX_SMOKE_HOLES + 112, "SmokeConstants 크기가 Smoke.hlsl 과 달라짐");
 
+	/* 7주차 연막을 헤치고 지나가는 것 (탱크 차체 상자). SmokeCarve.hlsl 의 SmokeCarver 와 같아야 한다 (48B) */
+	struct ENGINE_DLL SmokeCarver
+	{
+		XMFLOAT3	Center;			/* 0  : 상자 중심 (월드) */
+		float		HalfLength;		/* 12 : 앞뒤 반 길이 */
+		XMFLOAT2	Forward;		/* 16 : 앞 방향 (월드 xz, 단위 벡터) */
+		float		HalfWidth;		/* 24 */
+		float		HalfHeight;		/* 28 */
+		XMFLOAT3	Velocity;		/* 32 : m/s (밀어내는 세기·방향) */
+		float		Pad;			/* 44 */
+	};
+	static_assert(sizeof(SmokeCarver) == 48, "SmokeCarver 크기가 SmokeCarve.hlsl 과 달라짐");
+
 	/* GPU 주도 렌더링 2단계: ExecuteIndirect 인자 하나 (= 메시 하나를 N 개 인스턴스로 그리기). 56B
 	   커맨드 시그니처(CRenderer::Create_CommandSignatures)의 인자 순서와 똑같아야 한다. GPU 는 인자를 빈틈없이 이어서 읽는다.
 	   루트 상수(4B)를 맨 앞에 두면 C++ 은 VBV 안의 UINT64 때문에 4B 패딩을 넣어 어긋난다 → 8B 정렬인 VBV/IBV 를 앞에, DrawIndexed 는 반드시 마지막 */
