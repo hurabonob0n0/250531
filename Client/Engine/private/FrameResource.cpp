@@ -29,9 +29,12 @@ void CFrameResource::Initialize(ID3D12Device* device)
     // GPU-driven step 3: culling CS input (upload) + Default heap UAV buffers it writes
     m_CullInstanceBuffer = CUploadBuffer<CullInstance>::Create(device, MAX_CULL_INSTANCES, false);
 
+    // Week 6 grass: things that flatten the grass this frame (tanks), read by the trample CS
+    m_GrassStamperBuffer = CUploadBuffer<GrassStamper>::Create(device, MAX_GRASS_STAMPERS, false);
+
     const CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT);
     const CD3DX12_RESOURCE_DESC argDesc = CD3DX12_RESOURCE_DESC::Buffer(
-        static_cast<UINT64>(MAX_INDIRECT_DRAWS) * sizeof(IndirectDrawArgs), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        static_cast<UINT64>(MAX_GPU_INDIRECT_DRAWS) * sizeof(IndirectDrawArgs), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);   // dynamic [0, MAX_INDIRECT_DRAWS) + static region after it
     if (FAILED(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &argDesc,
         D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_GpuArgBuffer))))
         MSG_BOX("Failed to Create : GpuArgBuffer");
@@ -43,7 +46,7 @@ void CFrameResource::Initialize(ID3D12Device* device)
         MSG_BOX("Failed to Create : VisibleBuffer");
 
     const CD3DX12_RESOURCE_DESC flagDesc = CD3DX12_RESOURCE_DESC::Buffer(
-        static_cast<UINT64>(MAX_CULL_INSTANCES) * sizeof(UINT), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        static_cast<UINT64>(MAX_CULL_FLAGS) * sizeof(UINT), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);   // dynamic + static (STATIC_FLAG_BASE)
     if (FAILED(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &flagDesc,
         D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_CullFlagBuffer))))
         MSG_BOX("Failed to Create : CullFlagBuffer");
@@ -122,6 +125,7 @@ void CFrameResource::Free()
     Safe_Release(m_IndirectArgBuffer);
     Safe_Release(m_TrackDeformBuffer);
     Safe_Release(m_CullInstanceBuffer);
+    Safe_Release(m_GrassStamperBuffer);
     Safe_Release(m_GpuArgBuffer);
     Safe_Release(m_VisibleBuffer);
     Safe_Release(m_CullFlagBuffer);

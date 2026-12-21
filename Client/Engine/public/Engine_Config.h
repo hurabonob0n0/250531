@@ -164,4 +164,21 @@
 /* GPU 주도 렌더링 3단계: 컬링 입력(패스마다 인스턴스 하나씩)과 보이는 칸 번호 버퍼. 패스 2개라서 오브젝트 수의 2배.
    visible 버퍼는 패스 p 의 구간이 p * MAX_OBJECT_DATA 부터라 인자의 ObjectBase 도 그 위치를 가리킨다 */
 #define MAX_CULL_INSTANCES      (MAX_OBJECT_DATA * 2)
-#define MAX_VISIBLE_OBJECTS     (MAX_OBJECT_DATA * 2)
+
+/* 정적 오브젝트 GPU 상주 (6주차): 한 번 등록하면 Default 힙에 남아 매 프레임 CPU 가 아무것도 안 하는 인스턴스 (나무, 풀숲).
+   매 프레임은 GPU 만 일한다: 인자 템플릿 복사(InstanceCount 0 으로) → 컬링 CS → ExecuteIndirect.
+   - 오브젝트 데이터·컬링 입력: CRenderer 가 가진 Default 힙 버퍼 (프레임 리소스 3개가 같이 읽는다 → 다시 만들 때는 GPU 를 기다린다)
+   - 인자: 프레임 GPU 인자 버퍼의 [MAX_INDIRECT_DRAWS, +MAX_STATIC_DRAWS) 구역
+   - visible: 프레임 visible 버퍼의 [STATIC_VISIBLE_BASE, +MAX_STATIC_OBJECTS x 패스 2) 구역
+   - 컬링 결과 플래그(Z 키 디버그 색): [STATIC_FLAG_BASE, +MAX_STATIC_OBJECTS x 2) */
+#define MAX_STATIC_OBJECTS      (1 << 19)       // 524288. 패스 하나에 그릴 수 있는 정적 인스턴스 수 (풀 덤불 + 나무)
+#define MAX_STATIC_DRAWS        1024            // 정적 인자 수 (패스 x 종류 x 메시)
+#define MAX_GPU_INDIRECT_DRAWS  (MAX_INDIRECT_DRAWS + MAX_STATIC_DRAWS)
+#define STATIC_VISIBLE_BASE     (MAX_OBJECT_DATA * 2)
+#define MAX_VISIBLE_OBJECTS     (MAX_OBJECT_DATA * 2 + MAX_STATIC_OBJECTS * 2)
+#define STATIC_FLAG_BASE        MAX_CULL_INSTANCES
+#define MAX_CULL_FLAGS          (MAX_CULL_INSTANCES + MAX_STATIC_OBJECTS * 2)
+
+/* 풀숲 (6주차): 덤불 = 정적 인스턴스 하나 (풀잎 여러 장 메시). 바람과 탱크에 눌리는 것은 정점 셰이더가 한다 (인스턴스 데이터는 안 바뀐다).
+   눌림 맵: 월드 xz 격자 버퍼 (float4: xy 눕는 방향, z 눌린 정도). 매 프레임 Compute 가 회복 + 탱크 발자국 찍기 → 풀 VS 가 읽는다 */
+#define MAX_GRASS_STAMPERS      16              // 풀을 누르는 것 (탱크) 최대 수

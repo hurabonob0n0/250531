@@ -10,16 +10,17 @@ struct CullInstance             // Engine_Struct.h 의 CullInstance 와 같아�
     uint   ObjectIndex;
     uint   ArgIndex;
     uint   VisibleBase;
-    uint   Pad;
+    float  MaxDistance;         // 6주차: 카메라에서 이보다 멀면 뺀다 (풀 LOD). 0 = 제한 없음
 };
 
-cbuffer cbCull : register(b0)   // 루트 상수 28개
+cbuffer cbCull : register(b0)   // 루트 상수 32개
 {
     float4 gPlanes[6];          // 안쪽이 + (정규화됨)
     uint   gFirst;              // 이 패스 입력의 첫 칸
     uint   gCount;
     uint   gCullEnabled;        // 0 = 검사 없이 전부 보임 (C 키, 카메라 없을 때)
-    uint   gCullPad;
+    uint   gFlagBase;           // 6주차: 결과 플래그 버퍼의 시작 칸 (동적 0, 정적 STATIC_FLAG_BASE)
+    float4 gCullEye;            // 6주차: 거리 컷용 메인 카메라 위치
 };
 
 StructuredBuffer<CullInstance> gInstances : register(t0);
@@ -49,8 +50,12 @@ void CS(uint3 dispatchID : SV_DispatchThreadID)
 
     const uint index = gFirst + dispatchID.x;
     const CullInstance inst = gInstances[index];
-    const bool visible = (gCullEnabled == 0) || IsSphereVisible(inst.WorldSphere);
-    gCullFlags[index] = visible ? 1u : 0u;
+    bool visible = (gCullEnabled == 0) || IsSphereVisible(inst.WorldSphere);
+    // 6주차 거리 컷 (풀 덤불 LOD): 경계 구 가장 가까운 점이 MaxDistance 보다 멀면 뺀다.
+    // 절두체 검사가 아니라 '얼마나 자세히 그릴지'라서 C 키로 컬링을 꺼도 적용한다 (끄면 풀 수십만 개를 전부 그리게 된다)
+    if (inst.MaxDistance > 0.f && distance(inst.WorldSphere.xyz, gCullEye.xyz) - inst.WorldSphere.w > inst.MaxDistance)
+        visible = false;
+    gCullFlags[gFlagBase + index] = visible ? 1u : 0u;
     if (!visible)
         return;
 

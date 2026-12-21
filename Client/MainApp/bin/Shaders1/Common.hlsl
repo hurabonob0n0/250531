@@ -85,6 +85,25 @@ ObjectData LoadObjectData(uint instanceID)
     return gObjectData[gVisibleObjects[gObjectBase + instanceID]];
 }
 
+#ifdef GRASS
+// 6주차 풀숲 (DefaultRS slot 16, 루트 상수 12개). CRenderer::Bind_GrassParams 의 GRASS_CONSTANTS 와 순서가 같아야 한다
+cbuffer cbGrass : register(b5)
+{
+    float2 gWindDir;            // 월드 xz, 정규화됨
+    float  gWindStrength;       // 풀잎 끝이 밀리는 정도 (풀잎 길이 대비)
+    float  gGrassMaxDistance;   // 컬링 CS 가 이 너머 덤불을 뺀다 → 그 전에 줄여서 안 보이게
+    float2 gTrampleOrigin;      // 눌림 맵 (최소 x, 최소 z)
+    float  gTrampleTexel;       // 텍셀 하나 (m)
+    uint   gTrampleWidth;       // 한 변 텍셀 수. 0 = 눌림 맵 없음
+    float  gGrassFadeRange;
+    float  gGrassTime;          // 바람 위상 (초)
+    float2 gGrassPad;
+};
+
+// 풀 눌림 맵 (DefaultRS slot 17): xy 눕는 방향(월드 xz), z 눌린 정도 0~1. Trample.hlsl 이 매 프레임 회복 + 탱크 발자국
+StructuredBuffer<float4> gTrample : register(t8, space1);
+#endif
+
 #ifdef SKINNED
 // Week 3 skinning. Bone palette of the character being drawn (DefaultRS slot 10, root SRV).
 // gBonePalette[i] = Offset[i] * Global[i]: mesh space -> bone space -> posed model space.

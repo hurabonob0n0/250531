@@ -56,6 +56,7 @@ static double s_SumCpuMs = 0.0, s_SumRenderMs = 0.0, s_SumBuildMs = 0.0;
 static UINT   s_TimedFrames = 0;
 static double s_AvgCpuMs = 0.0, s_AvgRenderMs = 0.0, s_AvgBuildMs = 0.0;
 static std::wstring s_MeasureText;
+static std::wstring s_MeasureText2;     // 6주차: 풀 덤불 수
 
 static double QpcToMs(const LARGE_INTEGER& from, const LARGE_INTEGER& to)
 {
@@ -211,6 +212,21 @@ void CRenderer::Submit_Instance(CVIBuffer* pMesh, const ObjectData& data, const 
     Submit_Draw(pMesh, data, desc);
 }
 
+// 3단계: 메시 공간 경계 구 → 월드 공간 (중심은 월드 행렬로, 반지름은 가장 큰 축 스케일만큼). 모르면 무한대 = 컬링 안 함
+static _float4 Make_WorldSphere(const _float4& localSphere, const ObjectData& data)
+{
+    if (localSphere.w < 0.f)
+        return _float4(0.f, 0.f, 0.f, FLT_MAX);
+
+    const _matrix World = XMMatrixTranspose(XMLoadFloat4x4(&data.World));      // data.World 는 HLSL 용으로 전치돼 있다
+    const _vector vCenter = XMVector3TransformCoord(XMVectorSet(localSphere.x, localSphere.y, localSphere.z, 1.f), World);
+    const float fScale = max(XMVectorGetX(XMVector3Length(World.r[0])),
+        max(XMVectorGetX(XMVector3Length(World.r[1])), XMVectorGetX(XMVector3Length(World.r[2]))));
+    _float4 sphere;
+    XMStoreFloat4(&sphere, XMVectorSetW(vCenter, localSphere.w * fScale));
+    return sphere;
+}
+
 void CRenderer::Submit_Draw(CVIBuffer* pMesh, const ObjectData& data, const SUBMIT_DESC& desc)
 {
     if (pMesh == nullptr || desc.Pipeline >= IP_END || (desc.PassMask & PASS_ALL) == 0)
@@ -230,19 +246,119 @@ void CRenderer::Submit_Draw(CVIBuffer* pMesh, const ObjectData& data, const SUBM
     if (desc.pTrack)
         inst.Track = *desc.pTrack;
 
-    // 3단계: 메시 공간 경계 구 → 월드 공간 (중심은 월드 행렬로, 반지름은 가장 큰 축 스케일만큼). 모르면 무한대 = 컬링 안 함
-    const _float4 localSphere = desc.pLocalSphere ? *desc.pLocalSphere : pMesh->Get_LocalSphere();
-    if (localSphere.w < 0.f)
-        inst.WorldSphere = _float4(0.f, 0.f, 0.f, FLT_MAX);
-    else
-    {
-        const _matrix World = XMMatrixTranspose(XMLoadFloat4x4(&data.World));      // data.World 는 HLSL 용으로 전치돼 있다
-        const _vector vCenter = XMVector3TransformCoord(XMVectorSet(localSphere.x, localSphere.y, localSphere.z, 1.f), World);
-        const float fScale = max(XMVectorGetX(XMVector3Length(World.r[0])),
-            max(XMVectorGetX(XMVector3Length(World.r[1])), XMVectorGetX(XMVector3Length(World.r[2]))));
-        XMStoreFloat4(&inst.WorldSphere, XMVectorSetW(vCenter, localSphere.w * fScale));
-    }
+    inst.WorldSphere = Make_WorldSphere(desc.pLocalSphere ? *desc.pLocalSphere : pMesh->Get_LocalSphere(), data);
+    inst.MaxDistance = desc.MaxDistance;
     m_SubmittedInstances.push_back(inst);
+}
+
+// 6주차 정적 오브젝트 GPU 상주: CPU 사본에 넣고 표시만 한다. 실제 버퍼는 다음 Render() 시작의 Build_StaticDraws 가 만든다
+void CRenderer::Submit_Static(const void* owner, CVIBuffer* pMesh, const ObjectData& data, const SUBMIT_DESC& desc)
+{
+    if (pMesh == nullptr || desc.Pipeline >= IP_END || (desc.PassMask & PASS_ALL) == 0)
+        return;
+
+    StaticInstance inst{};
+    inst.Pipeline = desc.Pipeline;
+    inst.VBKey = pMesh->VertexBufferView().BufferLocation;
+    inst.IBKey = pMesh->IndexBufferView().BufferLocation;
+    inst.IndexCount = (desc.IndexCount > 0) ? desc.IndexCount : pMesh->Get_IndexNum();
+    inst.StartIndex = desc.StartIndex;
+    inst.BaseVertex = desc.BaseVertex;
+    inst.PassMask = desc.PassMask & PASS_ALL;
+    inst.pMesh = pMesh;
+    inst.Data = data;
+    inst.WorldSphere = Make_WorldSphere(desc.pLocalSphere ? *desc.pLocalSphere : pMesh->Get_LocalSphere(), data);   // 등록할 때 한 번만
+    inst.MaxDistance = desc.MaxDistance;
+    inst.Owner = owner;
+    if (m_StaticInstances.empty())
+        m_StaticInstances.reserve(1 << 16);
+    m_StaticInstances.push_back(inst);
+    m_StaticDirty = true;
+}
+
+void CRenderer::Clear_Static(const void* owner)
+{
+    const size_t before = m_StaticInstances.size();
+    m_StaticInstances.erase(std::remove_if(m_StaticInstances.begin(), m_StaticInstances.end(),
+        [owner](const StaticInstance& inst) { return inst.Owner == owner; }), m_StaticInstances.end());
+    if (m_StaticInstances.size() != before)
+        m_StaticDirty = true;
+}
+
+// 같은 그리기(= 간접 인자 하나)로 묶는 규칙. 매 프레임 제출분(SubmittedInstance)과 6주차 정적 인스턴스(StaticInstance)가 같이 쓴다
+//   정렬: 종류 → 정점 버퍼 → 인덱스 버퍼 → 인덱스 구간 → 패스 마스크
+//   패스 마스크 순서 = MAIN만(2) → 둘 다(3) → SHADOW만(1). 같은 그리기 안에서 메인 패스 것(2,3)도, 그림자 패스 것(3,1)도 각각 연속 구간이 된다
+//   → 패스마다 ObjectBase + SV_InstanceID 로 읽을 수 있다 (오브젝트 데이터는 한 번만 쓴다)
+static _uint MaskRank(_uint mask)
+{
+    return mask == CRenderer::PASS_MAIN ? 0u : (mask == CRenderer::PASS_ALL ? 1u : 2u);
+}
+template<class T> static bool SameDraw(const T& a, const T& b)
+{
+    return a.Pipeline == b.Pipeline && a.VBKey == b.VBKey && a.IBKey == b.IBKey
+        && a.StartIndex == b.StartIndex && a.IndexCount == b.IndexCount && a.BaseVertex == b.BaseVertex;
+}
+template<class T> static bool DrawLess(const T& a, const T& b)
+{
+    if (a.Pipeline != b.Pipeline)     return a.Pipeline < b.Pipeline;
+    if (a.VBKey != b.VBKey)           return a.VBKey < b.VBKey;
+    if (a.IBKey != b.IBKey)           return a.IBKey < b.IBKey;
+    if (a.StartIndex != b.StartIndex) return a.StartIndex < b.StartIndex;
+    if (a.IndexCount != b.IndexCount) return a.IndexCount < b.IndexCount;
+    if (a.BaseVertex != b.BaseVertex) return a.BaseVertex < b.BaseVertex;
+    return MaskRank(a.PassMask) < MaskRank(b.PassMask);
+}
+
+struct ARG_SOURCE { size_t First; size_t Count; };     // 인자 하나가 맡는 인스턴스 (정렬된 배열 안의 연속 구간)
+typedef vector<IndirectDrawArgs> ARG_LISTS[CRenderer::IPASS_END][CRenderer::IP_END];
+typedef vector<ARG_SOURCE> SOURCE_LISTS[CRenderer::IPASS_END][CRenderer::IP_END];
+
+// 정렬된 배열 → (패스, 종류)별 인자 템플릿 목록과 각 인자가 맡는 인스턴스 구간.
+//   같은 그리기 구간 [runStart, i] 마다, 패스별로 그 패스 비트가 있는 인스턴스(연속)를 인자 하나로.
+//   InstanceCount 는 0 으로 두고 컬링 CS 가 보이는 것만 세어 채운다
+//   ObjectBase = 이 인자가 쓰는 visible 버퍼 구간의 시작 = visibleBase[p] + objectFirst + 그 인스턴스들의 첫 칸.
+//         인스턴스 수만큼 칸이 예약돼 있으니 보이는 것을 앞에서부터 채우면 된다 (VS: gObjectData[gVisibleObjects[ObjectBase + SV_InstanceID]])
+template<class T>
+static void Make_IndirectLists(const vector<T>& sorted, UINT objectFirst, const UINT (&visibleBase)[CRenderer::IPASS_END],
+    ARG_LISTS& args, SOURCE_LISTS& sources)
+{
+    const _uint passBits[CRenderer::IPASS_END] = { CRenderer::PASS_SHADOW, CRenderer::PASS_MAIN };
+    size_t runStart = 0;
+    for (size_t i = 0; i < sorted.size(); ++i)
+    {
+        const bool runEnds = (i + 1 == sorted.size()) || !SameDraw(sorted[i + 1], sorted[i]);
+        if (!runEnds)
+            continue;
+
+        const T& head = sorted[runStart];     // 같은 구간은 GPU 버퍼·구간이 같으니 아무 원소의 것이나 써도 된다
+        for (int p = 0; p < CRenderer::IPASS_END; ++p)
+        {
+            size_t first = SIZE_MAX, count = 0;
+            for (size_t k = runStart; k <= i; ++k)
+            {
+                if ((sorted[k].PassMask & passBits[p]) == 0)
+                    continue;
+                if (first == SIZE_MAX)
+                    first = k;
+                ++count;
+            }
+            if (count == 0)
+                continue;
+
+            IndirectDrawArgs arg{};
+            arg.VBV = head.pMesh->VertexBufferView();
+            arg.IBV = head.pMesh->IndexBufferView();
+            arg.ObjectBase = static_cast<UINT>(visibleBase[p] + objectFirst + first);
+            arg.Draw.IndexCountPerInstance = head.IndexCount;
+            arg.Draw.InstanceCount = 0;             // 컬링 CS 가 채운다
+            arg.Draw.StartIndexLocation = head.StartIndex;
+            arg.Draw.BaseVertexLocation = head.BaseVertex;
+            arg.Draw.StartInstanceLocation = 0;     // SV_InstanceID 는 이 값과 상관없이 0 부터라 ObjectBase 로 넘긴다
+            args[p][head.Pipeline].push_back(arg);
+            sources[p][head.Pipeline].push_back({ first, count });
+        }
+        runStart = i + 1;
+    }
 }
 
 // Render() 시작에서 한 번. 제출된 인스턴스를 (종류, 메시, 구간) 별로 모아
@@ -262,24 +378,8 @@ void CRenderer::Build_IndirectDraws()
     if (m_SubmittedInstances.empty())
         return;
 
-    // 패스 마스크 정렬 순서 = MAIN만(2) → 둘 다(3) → SHADOW만(1).
-    // 이렇게 놓으면 같은 그리기 안에서 메인 패스 것(2,3)도, 그림자 패스 것(3,1)도 각각 연속 구간이 된다
-    // → 패스마다 ObjectBase + SV_InstanceID 로 읽을 수 있다 (오브젝트 데이터는 한 번만 쓴다)
-    auto maskRank = [](_uint mask) { return mask == PASS_MAIN ? 0u : (mask == PASS_ALL ? 1u : 2u); };
-    auto sameDraw = [](const SubmittedInstance& a, const SubmittedInstance& b) {
-        return a.Pipeline == b.Pipeline && a.VBKey == b.VBKey && a.IBKey == b.IBKey
-            && a.StartIndex == b.StartIndex && a.IndexCount == b.IndexCount && a.BaseVertex == b.BaseVertex;
-    };
-    std::sort(m_SubmittedInstances.begin(), m_SubmittedInstances.end(),
-        [&](const SubmittedInstance& a, const SubmittedInstance& b) {
-            if (a.Pipeline != b.Pipeline)     return a.Pipeline < b.Pipeline;
-            if (a.VBKey != b.VBKey)           return a.VBKey < b.VBKey;
-            if (a.IBKey != b.IBKey)           return a.IBKey < b.IBKey;
-            if (a.StartIndex != b.StartIndex) return a.StartIndex < b.StartIndex;
-            if (a.IndexCount != b.IndexCount) return a.IndexCount < b.IndexCount;
-            if (a.BaseVertex != b.BaseVertex) return a.BaseVertex < b.BaseVertex;
-            return maskRank(a.PassMask) < maskRank(b.PassMask);
-        });
+    // 정렬 규칙과 패스 마스크 순서는 DrawLess / MaskRank 참고 (6주차 정적 인스턴스와 같은 규칙)
+    std::sort(m_SubmittedInstances.begin(), m_SubmittedInstances.end(), DrawLess<SubmittedInstance>);
 
     _uint trackCount = 0;
     for (const auto& inst : m_SubmittedInstances)
@@ -312,51 +412,13 @@ void CRenderer::Build_IndirectDraws()
         pFrameResource->m_ObjectBuffer->CopyData(objectBase + static_cast<int>(i), inst.Data);
     }
 
-    // (2) 인자 템플릿 + 컬링 입력
-    //   인자: 같은 그리기 구간 [runStart, i] 마다, 패스별로 그 패스 비트가 있는 인스턴스(연속)를 인자 하나로.
-    //         InstanceCount 는 0 으로 두고 컬링 CS 가 보이는 것만 세어 채운다 (C 키로 컬링을 꺼도 CS 는 돈다: 검사만 건너뛰고 전부 '보임')
-    //   ObjectBase = 이 인자가 쓰는 visible 버퍼 구간의 시작 = 패스 p 구간(p * MAX_OBJECT_DATA) + 그 인스턴스들의 오브젝트 칸.
-    //         인스턴스 수만큼 칸이 예약돼 있으니 보이는 것을 앞에서부터 채우면 된다 (VS: gObjectData[gVisibleObjects[ObjectBase + SV_InstanceID]])
-    struct ARG_SOURCE { size_t First; size_t Count; };     // 인자 하나가 맡는 인스턴스 (정렬된 배열 안의 연속 구간)
-    vector<IndirectDrawArgs> args[IPASS_END][IP_END];
-    vector<ARG_SOURCE> sources[IPASS_END][IP_END];
+    // (2) 인자 템플릿 + 컬링 입력 (Make_IndirectLists). 동적 visible 구역: 패스 p = p * MAX_OBJECT_DATA 부터
+    //     C 키로 컬링을 꺼도 CS 는 돈다: 검사만 건너뛰고 전부 '보임'
+    ARG_LISTS args;
+    SOURCE_LISTS sources;
     const _uint passBits[IPASS_END] = { PASS_SHADOW, PASS_MAIN };
-    size_t runStart = 0;
-    for (size_t i = 0; i < m_SubmittedInstances.size(); ++i)
-    {
-        const bool runEnds = (i + 1 == m_SubmittedInstances.size()) || !sameDraw(m_SubmittedInstances[i + 1], m_SubmittedInstances[i]);
-        if (!runEnds)
-            continue;
-
-        const SubmittedInstance& head = m_SubmittedInstances[runStart];     // 같은 구간은 GPU 버퍼·구간이 같으니 아무 원소의 것이나 써도 된다
-        for (int p = 0; p < IPASS_END; ++p)
-        {
-            size_t first = SIZE_MAX, count = 0;
-            for (size_t k = runStart; k <= i; ++k)
-            {
-                if ((m_SubmittedInstances[k].PassMask & passBits[p]) == 0)
-                    continue;
-                if (first == SIZE_MAX)
-                    first = k;
-                ++count;
-            }
-            if (count == 0)
-                continue;
-
-            IndirectDrawArgs arg{};
-            arg.VBV = head.pMesh->VertexBufferView();
-            arg.IBV = head.pMesh->IndexBufferView();
-            arg.ObjectBase = static_cast<UINT>(p * MAX_OBJECT_DATA + objectBase + first);
-            arg.Draw.IndexCountPerInstance = head.IndexCount;
-            arg.Draw.InstanceCount = 0;             // 컬링 CS 가 채운다
-            arg.Draw.StartIndexLocation = head.StartIndex;
-            arg.Draw.BaseVertexLocation = head.BaseVertex;
-            arg.Draw.StartInstanceLocation = 0;     // SV_InstanceID 는 이 값과 상관없이 0 부터라 ObjectBase 로 넘긴다
-            args[p][head.Pipeline].push_back(arg);
-            sources[p][head.Pipeline].push_back({ first, count });
-        }
-        runStart = i + 1;
-    }
+    const UINT visibleBase[IPASS_END] = { 0u, static_cast<UINT>(MAX_OBJECT_DATA) };
+    Make_IndirectLists(m_SubmittedInstances, static_cast<UINT>(objectBase), visibleBase, args, sources);
 
     size_t argTotal = 0, cullTotal = 0;
     for (int p = 0; p < IPASS_END; ++p)
@@ -402,6 +464,7 @@ void CRenderer::Build_IndirectDraws()
                     ci.ObjectIndex = static_cast<UINT>(objectBase + k);
                     ci.ArgIndex = static_cast<UINT>(argCursor + a);
                     ci.VisibleBase = list[a].ObjectBase;
+                    ci.MaxDistance = m_SubmittedInstances[k].MaxDistance;
                     pFrameResource->m_CullInstanceBuffer->CopyData(static_cast<int>(cullCursor++), ci);
                     ++n;
                 }
@@ -419,11 +482,178 @@ void CRenderer::Build_IndirectDraws()
     m_SubmittedInstances.clear();
 }
 
+// 6주차 정적 오브젝트 GPU 상주: 등록된 정적 인스턴스 전부를 정렬·묶어 Default 힙 버퍼 두 개(오브젝트, 컬링 입력)와 인자 템플릿을 만든다.
+// 동적 제출과 같은 규칙(DrawLess, Make_IndirectLists)이고, 칸 번호만 정적 구역을 쓴다:
+//   ObjectIndex = 정적 오브젝트 버퍼 칸 (그릴 때 slot 12 를 이 버퍼로 바꾼다)
+//   ArgIndex    = 프레임 GPU 인자 버퍼의 MAX_INDIRECT_DRAWS 부터
+//   VisibleBase = 프레임 visible 버퍼의 STATIC_VISIBLE_BASE + 패스 x MAX_STATIC_OBJECTS 부터
+// 이전 버퍼는 아직 GPU 가 읽고 있을 수 있어서(프레임 리소스 3개) GPU 를 다 기다린 뒤 버린다. 그래서 로딩·드문 변경(F5)에만 쓴다
+void CRenderer::Build_StaticDraws()
+{
+    m_StaticDirty = false;
+    m_GameInstance->Flush_CommandQueue();
+    Release_StaticBuffers();
+
+    if (m_StaticInstances.empty())
+        return;
+    if (m_StaticInstances.size() > MAX_STATIC_OBJECTS)
+    {
+        OutputDebugStringW(L"[Renderer] MAX_STATIC_OBJECTS exceeded, static objects are not drawn\n");
+        return;
+    }
+
+    std::sort(m_StaticInstances.begin(), m_StaticInstances.end(), DrawLess<StaticInstance>);   // 등록 순서는 상관없어서 제자리 정렬
+
+    ARG_LISTS args;
+    SOURCE_LISTS sources;
+    const UINT visibleBase[IPASS_END] = { static_cast<UINT>(STATIC_VISIBLE_BASE), static_cast<UINT>(STATIC_VISIBLE_BASE + MAX_STATIC_OBJECTS) };
+    Make_IndirectLists(m_StaticInstances, 0u, visibleBase, args, sources);
+
+    size_t argTotal = 0, cullTotal = 0;
+    for (int p = 0; p < IPASS_END; ++p)
+        for (int ip = 0; ip < IP_END; ++ip)
+        {
+            argTotal += args[p][ip].size();
+            for (const ARG_SOURCE& src : sources[p][ip])
+                cullTotal += src.Count;
+        }
+    if (argTotal == 0 || argTotal > MAX_STATIC_DRAWS)
+    {
+        OutputDebugStringW(L"[Renderer] MAX_STATIC_DRAWS exceeded (or nothing to draw), static objects are not drawn\n");
+        return;
+    }
+
+    // 버퍼: Default 힙 두 개 (처음 상태 COMMON → Upload_StaticBuffers 가 COPY_DEST 로) + 업로드 힙 스테이징 하나
+    m_StaticObjectBytes = static_cast<UINT64>(m_StaticInstances.size()) * sizeof(ObjectData);
+    m_StaticCullBytes = static_cast<UINT64>(cullTotal) * sizeof(CullInstance);
+    const CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT);
+    const CD3DX12_HEAP_PROPERTIES uploadHeap(D3D12_HEAP_TYPE_UPLOAD);
+    const CD3DX12_RESOURCE_DESC objectDesc = CD3DX12_RESOURCE_DESC::Buffer(m_StaticObjectBytes);
+    const CD3DX12_RESOURCE_DESC cullDesc = CD3DX12_RESOURCE_DESC::Buffer(m_StaticCullBytes);
+    const CD3DX12_RESOURCE_DESC stagingDesc = CD3DX12_RESOURCE_DESC::Buffer(m_StaticObjectBytes + m_StaticCullBytes);
+    if (FAILED(m_Device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &objectDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_StaticObjectBuffer)))
+        || FAILED(m_Device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &cullDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_StaticCullBuffer)))
+        || FAILED(m_Device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &stagingDesc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&m_StaticStaging))))
+    {
+        MSG_BOX("Failed to Create : Static object buffers");
+        Release_StaticBuffers();
+        return;
+    }
+    m_StaticArgTemplate = CUploadBuffer<IndirectDrawArgs>::Create(m_Device, static_cast<UINT>(argTotal), false);
+
+    BYTE* pStaging = nullptr;
+    const CD3DX12_RANGE noRead(0, 0);
+    if (FAILED(m_StaticStaging->Map(0, &noRead, reinterpret_cast<void**>(&pStaging))))
+    {
+        MSG_BOX("Failed to Map : Static staging buffer");
+        Release_StaticBuffers();
+        return;
+    }
+
+    // (1) 오브젝트 데이터: 정렬된 순서 그대로
+    ObjectData* pObjects = reinterpret_cast<ObjectData*>(pStaging);
+    for (size_t i = 0; i < m_StaticInstances.size(); ++i)
+        pObjects[i] = m_StaticInstances[i].Data;
+
+    // (2) 인자 템플릿과 컬링 입력: (패스, 종류) 순서로 이어 붙인다 (패스마다 연속 → 디스패치 한 번)
+    const _uint passBits[IPASS_END] = { PASS_SHADOW, PASS_MAIN };
+    CullInstance* pCull = reinterpret_cast<CullInstance*>(pStaging + m_StaticObjectBytes);
+    _uint argCursor = 0, cullCursor = 0;
+    for (int p = 0; p < IPASS_END; ++p)
+    {
+        m_StaticCullRanges[p].First = static_cast<_int>(cullCursor);
+        for (int ip = 0; ip < IP_END; ++ip)
+        {
+            const vector<IndirectDrawArgs>& list = args[p][ip];
+            if (list.empty())
+                continue;
+            m_StaticArgTemplate->CopyRange(static_cast<int>(argCursor), list.data(), static_cast<UINT>(list.size()));
+            m_StaticArgRanges[p][ip].First = static_cast<_int>(MAX_INDIRECT_DRAWS + argCursor);
+            m_StaticArgRanges[p][ip].Count = static_cast<_uint>(list.size());
+            m_StaticCullSubRanges[p][ip].First = static_cast<_int>(cullCursor);
+
+            for (size_t a = 0; a < list.size(); ++a)
+            {
+                const ARG_SOURCE& src = sources[p][ip][a];
+                for (size_t k = src.First, n = 0; n < src.Count; ++k)
+                {
+                    if ((m_StaticInstances[k].PassMask & passBits[p]) == 0)
+                        continue;
+                    CullInstance ci{};
+                    ci.WorldSphere = m_StaticInstances[k].WorldSphere;
+                    ci.ObjectIndex = static_cast<UINT>(k);
+                    ci.ArgIndex = static_cast<UINT>(MAX_INDIRECT_DRAWS + argCursor + a);
+                    ci.VisibleBase = list[a].ObjectBase;
+                    ci.MaxDistance = m_StaticInstances[k].MaxDistance;
+                    pCull[cullCursor++] = ci;
+                    ++n;
+                }
+            }
+            m_StaticCullSubRanges[p][ip].Count = cullCursor - static_cast<_uint>(m_StaticCullSubRanges[p][ip].First);
+            argCursor += static_cast<_uint>(list.size());
+        }
+        m_StaticCullRanges[p].Count = cullCursor - static_cast<_uint>(m_StaticCullRanges[p].First);
+    }
+    m_StaticStaging->Unmap(0, nullptr);
+
+    m_StaticArgCount = argCursor;
+    m_StaticCopyPending = true;
+
+    wchar_t msg[160];
+    swprintf_s(msg, L"[Renderer] static objects rebuilt: %zu instances, %u args, cull shadow %u + main %u\n",
+        m_StaticInstances.size(), m_StaticArgCount, m_StaticCullRanges[IPASS_SHADOW].Count, m_StaticCullRanges[IPASS_MAIN].Count);
+    OutputDebugStringW(msg);
+}
+
+// Build_StaticDraws 다음 커맨드 리스트에서 한 번: 스테이징 → Default 힙.
+// 그 뒤 프레임에는 배리어가 필요 없다: 버퍼는 ExecuteCommandLists 가 끝나면 COMMON 으로 돌아가고(decay),
+// COMMON 에서 읽기 상태(VS·CS 의 SRV)로는 처음 쓸 때 저절로 올라간다(implicit promotion)
+void CRenderer::Upload_StaticBuffers()
+{
+    if (!m_StaticCopyPending || m_StaticObjectBuffer == nullptr)
+        return;
+
+    D3D12_RESOURCE_BARRIER toCopy[2] = {
+        CD3DX12_RESOURCE_BARRIER::Transition(m_StaticObjectBuffer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST),
+        CD3DX12_RESOURCE_BARRIER::Transition(m_StaticCullBuffer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST) };
+    m_CommandList->ResourceBarrier(2, toCopy);
+    m_CommandList->CopyBufferRegion(m_StaticObjectBuffer, 0, m_StaticStaging, 0, m_StaticObjectBytes);
+    m_CommandList->CopyBufferRegion(m_StaticCullBuffer, 0, m_StaticStaging, m_StaticObjectBytes, m_StaticCullBytes);
+    D3D12_RESOURCE_BARRIER toRead[2] = {
+        CD3DX12_RESOURCE_BARRIER::Transition(m_StaticObjectBuffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        CD3DX12_RESOURCE_BARRIER::Transition(m_StaticCullBuffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) };
+    m_CommandList->ResourceBarrier(2, toRead);
+    m_StaticCopyPending = false;
+    // 스테이징은 이 복사가 GPU 에서 끝나야 버릴 수 있어서 다음 Build_StaticDraws(GPU 대기 뒤)나 Free 에서 놓는다
+}
+
+void CRenderer::Release_StaticBuffers()
+{
+    Safe_Release(m_StaticObjectBuffer);
+    Safe_Release(m_StaticCullBuffer);
+    Safe_Release(m_StaticStaging);
+    Safe_Release(m_StaticArgTemplate);
+    m_StaticObjectBytes = m_StaticCullBytes = 0;
+    m_StaticArgCount = 0;
+    m_StaticCopyPending = false;
+    for (int p = 0; p < IPASS_END; ++p)
+    {
+        m_StaticCullRanges[p] = ARG_RANGE{};
+        for (int ip = 0; ip < IP_END; ++ip)
+        {
+            m_StaticArgRanges[p][ip] = ARG_RANGE{};
+            m_StaticCullSubRanges[p][ip] = ARG_RANGE{};
+        }
+    }
+}
+
 // 3단계: 템플릿(업로드) → GPU 인자 버퍼(Default) 복사, 패스마다 컬링 CS, 배리어.
 // 버퍼는 ExecuteCommandLists 가 끝나면 COMMON 으로 돌아가므로(buffer state decay) 매 프레임 COMMON 에서 시작한다
 void CRenderer::Dispatch_Culling()
 {
-    if (m_ArgTotal.First < 0 || m_ArgTotal.Count == 0)
+    const bool hasDynamic = (m_ArgTotal.First >= 0 && m_ArgTotal.Count > 0);
+    const bool hasStatic = (m_StaticArgCount > 0 && m_StaticObjectBuffer != nullptr);   // 6주차: 동적이 0개여도 정적은 그린다
+    if (!hasDynamic && !hasStatic)
         return;
 
     CFrameResource* pFrameResource = m_GameInstance->Get_Current_FrameResource();
@@ -435,9 +665,13 @@ void CRenderer::Dispatch_Culling()
 
     BeginGpuEvent(m_CommandList, L"GPU Culling");
 
-    // (1) 템플릿 복사 (InstanceCount 0)
+    // (1) 템플릿 복사 (InstanceCount 0). 6주차: 정적 인자도 매 프레임 정적 구역으로 복사해 0 으로 되돌린다 (수십 개라 작다)
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pArgs, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST));
-    m_CommandList->CopyBufferRegion(pArgs, argOffset, pFrameResource->m_IndirectArgBuffer->Resource(), argOffset, argBytes);
+    if (hasDynamic)
+        m_CommandList->CopyBufferRegion(pArgs, argOffset, pFrameResource->m_IndirectArgBuffer->Resource(), argOffset, argBytes);
+    if (hasStatic)
+        m_CommandList->CopyBufferRegion(pArgs, static_cast<UINT64>(MAX_INDIRECT_DRAWS) * sizeof(IndirectDrawArgs),
+            m_StaticArgTemplate->Resource(), 0, static_cast<UINT64>(m_StaticArgCount) * sizeof(IndirectDrawArgs));
 
     // (2) 컬링: 인자 InstanceCount 에 InterlockedAdd, 보이는 오브젝트 칸을 visible 에
     D3D12_RESOURCE_BARRIER toUav[3] = {
@@ -449,19 +683,19 @@ void CRenderer::Dispatch_Culling()
     {
         m_CommandList->SetComputeRootSignature(m_GameInstance->GetRootSignature("CullRS"));
         m_CommandList->SetPipelineState(m_GameInstance->GetPSO("CullPSO"));
-        m_CommandList->SetComputeRootShaderResourceView(1, pFrameResource->m_CullInstanceBuffer->Resource()->GetGPUVirtualAddress());
         m_CommandList->SetComputeRootUnorderedAccessView(2, pArgs->GetGPUVirtualAddress());
         m_CommandList->SetComputeRootUnorderedAccessView(3, pVisible->GetGPUVirtualAddress());
         m_CommandList->SetComputeRootUnorderedAccessView(4, pFlags->GetGPUVirtualAddress());
 
+        // 평면 6개 (Gribb-Hartmann, 행 벡터 v * M): 열 4 ± 열 1/2, 열 3(near, D3D z >= 0), 열 4 - 열 3. 안쪽이 + 가 되게 정규화
+        // Eye: 거리 컷(풀 LOD)용 메인 카메라 위치. 그림자 패스도 같은 위치로 잰다
+        struct CULL_CONSTANTS { _float4 Planes[6]; UINT First, Count, Enabled, FlagBase; _float4 Eye; };
+        CULL_CONSTANTS passConstants[IPASS_END] = {};
         const bool isCameraValid = m_GameInstance->Is_CameraValid();
+        const _float3 eye = m_GameInstance->Get_CameraEye();
         for (int p = 0; p < IPASS_END; ++p)
         {
-            if (m_CullRanges[p].Count == 0)
-                continue;
-
-            // 평면 6개 (Gribb-Hartmann, 행 벡터 v * M): 열 4 ± 열 1/2, 열 3(near, D3D z >= 0), 열 4 - 열 3. 안쪽이 + 가 되게 정규화
-            struct CULL_CONSTANTS { _float4 Planes[6]; UINT First, Count, Enabled, Pad; } cc{};
+            CULL_CONSTANTS& cc = passConstants[p];
             _matrix VP = (p == IPASS_SHADOW) ? m_GameInstance->Get_ShadowViewProj() : m_GameInstance->Get_CameraViewProj();
             if (FreezeCulling)
                 VP = XMLoadFloat4x4(&FrozenViewProj[p]);    // Q 키: 고정한 절두체로 컬링
@@ -469,12 +703,42 @@ void CRenderer::Dispatch_Culling()
             const _vector planes[6] = { T.r[3] + T.r[0], T.r[3] - T.r[0], T.r[3] + T.r[1], T.r[3] - T.r[1], T.r[2], T.r[3] - T.r[2] };
             for (int k = 0; k < 6; ++k)
                 XMStoreFloat4(&cc.Planes[k], XMPlaneNormalize(planes[k]));
-            cc.First = static_cast<UINT>(m_CullRanges[p].First);
-            cc.Count = m_CullRanges[p].Count;
             cc.Enabled = (isCameraValid && GpuCulling) ? 1u : 0u;  // 카메라가 아직 없으면 행렬이 비어 있다 → 전부 보이게. C 키로 끄면 비교 측정용
+            cc.Eye = _float4(eye.x, eye.y, eye.z, 0.f);
+        }
 
-            m_CommandList->SetComputeRoot32BitConstants(0, sizeof(CULL_CONSTANTS) / 4, &cc, 0);
-            m_CommandList->Dispatch((cc.Count + 63) / 64, 1, 1);      // Cull.hlsl numthreads(64, 1, 1)
+        // 동적 (이번 프레임 제출분): 입력 = 프레임 업로드 버퍼, 결과 플래그 0 번 칸부터
+        if (hasDynamic)
+        {
+            m_CommandList->SetComputeRootShaderResourceView(1, pFrameResource->m_CullInstanceBuffer->Resource()->GetGPUVirtualAddress());
+            for (int p = 0; p < IPASS_END; ++p)
+            {
+                if (m_CullRanges[p].Count == 0)
+                    continue;
+                CULL_CONSTANTS cc = passConstants[p];
+                cc.First = static_cast<UINT>(m_CullRanges[p].First);
+                cc.Count = m_CullRanges[p].Count;
+                cc.FlagBase = 0;
+                m_CommandList->SetComputeRoot32BitConstants(0, sizeof(CULL_CONSTANTS) / 4, &cc, 0);
+                m_CommandList->Dispatch((cc.Count + 63) / 64, 1, 1);      // Cull.hlsl numthreads(64, 1, 1)
+            }
+        }
+
+        // 6주차 정적 (GPU 상주): 입력 = Default 힙 정적 컬링 버퍼. 인자·visible·플래그 모두 정적 구역이라 위 디스패치와 겹치지 않는다 → UAV 배리어 없음
+        if (hasStatic)
+        {
+            m_CommandList->SetComputeRootShaderResourceView(1, m_StaticCullBuffer->GetGPUVirtualAddress());
+            for (int p = 0; p < IPASS_END; ++p)
+            {
+                if (m_StaticCullRanges[p].Count == 0)
+                    continue;
+                CULL_CONSTANTS cc = passConstants[p];
+                cc.First = static_cast<UINT>(m_StaticCullRanges[p].First);
+                cc.Count = m_StaticCullRanges[p].Count;
+                cc.FlagBase = STATIC_FLAG_BASE;
+                m_CommandList->SetComputeRoot32BitConstants(0, sizeof(CULL_CONSTANTS) / 4, &cc, 0);
+                m_CommandList->Dispatch((cc.Count + 63) / 64, 1, 1);
+            }
         }
     }
 
@@ -492,7 +756,10 @@ void CRenderer::Dispatch_Culling()
 // 씬을 다 그린 뒤, 포스트프로세스 전에 부른다 (Bloom·톤매핑을 같이 탄다). 깊이 테스트는 켜고 쓰기는 끔
 void CRenderer::Render_CullDebug()
 {
-    const bool drawSpheres = ShowCullSpheres && m_CullRanges[IPASS_MAIN].Count > 0;
+    // 6주차: 정적 오브젝트는 IP_DEFAULT(나무)만 보여 준다. 풀 덤불(수십만 개)까지 그리면 화면이 선으로 덮인다
+    const ARG_RANGE& staticTrees = m_StaticCullSubRanges[IPASS_MAIN][IP_DEFAULT];
+    const bool drawStaticSpheres = ShowCullSpheres && m_StaticCullBuffer != nullptr && staticTrees.First >= 0 && staticTrees.Count > 0;
+    const bool drawSpheres = ShowCullSpheres && (m_CullRanges[IPASS_MAIN].Count > 0 || drawStaticSpheres);
     const bool drawFrustum = ShowCullSpheres && FreezeCulling;
     if (!drawSpheres && !drawFrustum)
         return;
@@ -510,18 +777,31 @@ void CRenderer::Render_CullDebug()
     m_CommandList->SetGraphicsRootShaderResourceView(1, pFrameResource->m_CullInstanceBuffer->Resource()->GetGPUVirtualAddress());
     m_CommandList->SetGraphicsRootShaderResourceView(2, pFrameResource->Get_CullFlagBuffer()->GetGPUVirtualAddress());
 
-    struct CULL_DEBUG_CONSTANTS { _float4x4 ViewProj; _float4x4 FrozenInvViewProj; UINT First, Count, Mode, Pad; } dc{};
+    struct CULL_DEBUG_CONSTANTS { _float4x4 ViewProj; _float4x4 FrozenInvViewProj; UINT First, Count, Mode, FlagBase; } dc{};
     XMStoreFloat4x4(&dc.ViewProj, XMMatrixTranspose(m_GameInstance->Get_CameraViewProj()));
     const _matrix frozen = XMLoadFloat4x4(&FrozenViewProj[IPASS_MAIN]);
     XMStoreFloat4x4(&dc.FrozenInvViewProj, XMMatrixTranspose(XMMatrixInverse(nullptr, frozen)));
     dc.First = static_cast<UINT>(m_CullRanges[IPASS_MAIN].First);
     dc.Count = m_CullRanges[IPASS_MAIN].Count;
 
-    if (drawSpheres)
+    if (drawSpheres && dc.Count > 0)
     {
         dc.Mode = 0;
+        dc.FlagBase = 0;
         m_CommandList->SetGraphicsRoot32BitConstants(0, sizeof(CULL_DEBUG_CONSTANTS) / 4, &dc, 0);
         m_CommandList->DrawInstanced(3 * 32 * 2, dc.Count, 0, 0);     // 원 3개 x 선분 32개 x 정점 2개, 인스턴스 = 구
+    }
+    if (drawStaticSpheres)
+    {
+        // 정적 나무: 입력은 Default 힙 정적 컬링 버퍼, 결과 플래그는 STATIC_FLAG_BASE 부터
+        m_CommandList->SetGraphicsRootShaderResourceView(1, m_StaticCullBuffer->GetGPUVirtualAddress());
+        CULL_DEBUG_CONSTANTS sc = dc;
+        sc.Mode = 0;
+        sc.First = static_cast<UINT>(staticTrees.First);
+        sc.Count = staticTrees.Count;
+        sc.FlagBase = STATIC_FLAG_BASE;
+        m_CommandList->SetGraphicsRoot32BitConstants(0, sizeof(CULL_DEBUG_CONSTANTS) / 4, &sc, 0);
+        m_CommandList->DrawInstanced(3 * 32 * 2, sc.Count, 0, 0);
     }
     if (drawFrustum)
     {
@@ -544,6 +824,8 @@ void CRenderer::Render()
 {
     LARGE_INTEGER renderBegin;
     QueryPerformanceCounter(&renderBegin);      // [측정] Render 기록 시간
+    if (m_StaticDirty)
+        Build_StaticDraws();    // 6주차: 정적 오브젝트가 등록·삭제된 프레임에만 (GPU 대기). 측정 구간 밖
     LARGE_INTEGER buildBegin, buildEnd;
     QueryPerformanceCounter(&buildBegin);       // [측정] 제출 정리 시간
     Run_Submitters();           // RG_SUBMIT (지형): 카메라·그림자 행렬이 다 정해진 지금 컬링해서 제출
@@ -554,7 +836,9 @@ void CRenderer::Render()
 
 #pragma region ShadowPass
     m_GameInstance->Reset_CommandList_and_Allocator(m_GameInstance->GetPSO("ShadowPSO"));
+    Upload_StaticBuffers();     // 6주차: 정적 버퍼를 새로 만든 프레임에만 스테이징 → Default 힙 복사
     Dispatch_Culling();         // 3단계: 그래픽 패스보다 먼저 GPU 가 보이는 인스턴스만 인자 버퍼에 남긴다 (PSO 는 바로 아래서 다시 건다)
+    Dispatch_GrassTrample();    // 6주차: 풀 눌림 맵 회복 + 탱크 발자국 (풀 VS 가 읽기 전에)
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowPSO"));
     BeginGpuEvent(m_CommandList, L"Shadow");
     m_GameInstance->Set_DescriptorHeap();
@@ -875,6 +1159,8 @@ void CRenderer::Render_Scene_Forward()
     Render_Instanced(IP_DEFAULT, IPASS_MAIN);
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("InstancedSkinnedPSO"));
     Render_Instanced(IP_SKINNED, IPASS_MAIN);
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GrassPSO"));            // 6주차 풀숲
+    Render_Instanced(IP_GRASS, IPASS_MAIN);
 
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("EffectPSO"));
     Render_Blend();
@@ -926,6 +1212,8 @@ void CRenderer::Render_Scene_Deferred()
     Render_Instanced(IP_DEFAULT, IPASS_MAIN);
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferInstancedSkinnedPSO"));
     Render_Instanced(IP_SKINNED, IPASS_MAIN);
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferGrassPSO"));     // 6주차 풀숲
+    Render_Instanced(IP_GRASS, IPASS_MAIN);
     EndGpuEvent(m_CommandList);
 
     // (2) 라이팅 패스 -----------------------------------------------------------
@@ -1116,7 +1404,7 @@ void CRenderer::Update_StatusConsole()
     for (int i = 0; i < 20; ++i)
         bloomBar += (i < bloomSteps) ? L'#' : L'-';
 
-    wchar_t lines[20][160];
+    wchar_t lines[24][200];
     int n = 0;
     swprintf_s(lines[n++], L" 탱크 렌더러 상태 (0.25초마다 갱신)");
     swprintf_s(lines[n++], L" ------------------------------------------------------------------");
@@ -1129,10 +1417,14 @@ void CRenderer::Update_StatusConsole()
     swprintf_s(lines[n++], L" Bloom 보기      [B]          : %s", bloomViewNames[BloomDebugView]);
     swprintf_s(lines[n++], L" G-Buffer 썸네일 [H]          : %s", ShowGBufferThumbnails ? (RenderPath != RP_FORWARD ? L"켬 (알베도 | 노멀 | 광택 | 발광 | 깊이)" : L"켬 (Forward 에서는 안 보임)") : L"끔");
     swprintf_s(lines[n++], L" GPU 컬링        [C]          : %s  (검사 그림자 %u + 메인 %u 인스턴스, 간접 인자 %u개)", GpuCulling ? L"켬" : L"끔 (전부 그림)", s_LastCullCount[0], s_LastCullCount[1], s_LastArgCount);
+    swprintf_s(lines[n++], L" 정적 (GPU 상주)              : %zu개 등록, 검사 그림자 %u + 메인 %u, 인자 %u개  (풀 눌림 맵 %u x %u)",
+        m_StaticInstances.size(), m_StaticCullRanges[IPASS_SHADOW].Count, m_StaticCullRanges[IPASS_MAIN].Count, m_StaticArgCount, m_TrampleWidth, m_TrampleWidth);
     swprintf_s(lines[n++], L" 경계 구 보기    [Z] / 고정 [Q] : %s / %s", ShowCullSpheres ? L"켬 (초록 그려짐, 빨강 잘림)" : L"끔", FreezeCulling ? L"컬링 카메라 고정 (노란 절두체)" : L"카메라 따라감");
     swprintf_s(lines[n++], L" [측정] CPU 작업              : %.3f ms  (Render 기록 %.3f, 제출 정리 %.3f ms)", s_AvgCpuMs, s_AvgRenderMs, s_AvgBuildMs);
     if (!s_MeasureText.empty())
         swprintf_s(lines[n++], L" [측정] %s", s_MeasureText.c_str());
+    if (!s_MeasureText2.empty())
+        swprintf_s(lines[n++], L" [측정] %s", s_MeasureText2.c_str());
     swprintf_s(lines[n++], L" 프레임                       : %.2f ms  (%.0f fps, CPU+GPU 합. 경로별 GPU 시간은 PIX 로)", msPerFrame, 1000.0 / msPerFrame);
 
     std::vector<std::wstring> allLines(lines, lines + n);
@@ -1180,6 +1472,11 @@ void CRenderer::Set_StatusExtraLines(const wstring& lines)
 void CRenderer::Set_StatusMeasureText(const wstring& text)
 {
     s_MeasureText = text;
+}
+
+void CRenderer::Set_StatusMeasureText2(const wstring& text)
+{
+    s_MeasureText2 = text;
 }
 
 void CRenderer::Mark_FrameCpuStart()
@@ -1257,8 +1554,14 @@ void CRenderer::Run_Submitters()
 void CRenderer::Render_Instanced(INSTANCE_PIPELINE ePipeline, INSTANCE_PASS ePass)
 {
     const ARG_RANGE& range = m_ArgRanges[ePass][ePipeline];
-    if (range.First < 0 || range.Count == 0)
+    const ARG_RANGE& staticRange = m_StaticArgRanges[ePass][ePipeline];
+    const bool hasDynamic = (range.First >= 0 && range.Count > 0);
+    const bool hasStatic = (m_StaticObjectBuffer != nullptr && staticRange.First >= 0 && staticRange.Count > 0);  // 6주차 정적 (GPU 상주)
+    if (!hasDynamic && !hasStatic)
         return;
+
+    if (ePipeline == IP_GRASS)
+        Bind_GrassParams();
 
     // 스키닝: 셰이더가 gBonePalette[ExtraIndex + 뼈 번호] 로 읽으므로 slot 10 에 팔레트 버퍼 시작을 건다
     if (ePipeline == IP_SKINNED)
@@ -1268,9 +1571,22 @@ void CRenderer::Render_Instanced(INSTANCE_PIPELINE ePipeline, INSTANCE_PASS ePas
     m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
     ID3D12Resource* pArgBuffer = m_GameInstance->Get_Current_FrameResource()->Get_GpuArgBuffer();     // 3단계: 컬링 CS 가 InstanceCount 를 채운 Default 힙 버퍼
-    m_CommandList->ExecuteIndirect(m_InstancedCmdSignature, range.Count,
-        pArgBuffer, static_cast<UINT64>(range.First) * sizeof(IndirectDrawArgs),
-        nullptr, 0);     // 개수 버퍼 없음: 항상 range.Count 개 (3단계에서 GPU 가 센 개수로 바꿀 수 있는 자리)
+    if (hasDynamic)
+        m_CommandList->ExecuteIndirect(m_InstancedCmdSignature, range.Count,
+            pArgBuffer, static_cast<UINT64>(range.First) * sizeof(IndirectDrawArgs),
+            nullptr, 0);     // 개수 버퍼 없음: 항상 range.Count 개 (3단계에서 GPU 가 센 개수로 바꿀 수 있는 자리)
+
+    // 6주차 정적: 인자는 같은 GPU 인자 버퍼의 정적 구역, visible 은 정적 구역을 가리키고, 그 안의 칸 번호는 정적 오브젝트 버퍼 기준이다.
+    // 셰이더는 그대로(gObjectData[gVisibleObjects[...]]) 두고 slot 12 가 가리키는 버퍼만 바꾼다. 다 그리면 프레임 버퍼로 되돌린다
+    // (안 되돌리면 다음 동적 그리기가 정적 버퍼를 읽는다 - 루트 인자는 다시 걸기 전까지 남는다)
+    if (hasStatic)
+    {
+        m_CommandList->SetGraphicsRootShaderResourceView(12, m_StaticObjectBuffer->GetGPUVirtualAddress());
+        m_CommandList->ExecuteIndirect(m_InstancedCmdSignature, staticRange.Count,
+            pArgBuffer, static_cast<UINT64>(staticRange.First) * sizeof(IndirectDrawArgs),
+            nullptr, 0);
+        m_CommandList->SetGraphicsRootShaderResourceView(12, m_GameInstance->Get_Current_FrameResource()->Get_ObjectBufferAddress());
+    }
 
     // ExecuteIndirect 가 바꾼 바인딩(VB 슬롯 0, IB, 루트 slot 13)은 호출 뒤 정의되지 않은 상태가 된다.
     // VB/IB 는 다음 오브젝트가 Render 에서 다시 걸고, slot 13 은 여기서 0 으로 되돌린다
@@ -1286,6 +1602,113 @@ void CRenderer::Render_Blend()
         Safe_Release(pGameObject);
     }
     m_vRenderObjects[RG_BLEND].clear();
+}
+
+// 6주차 풀숲 ---------------------------------------------------------------
+void CRenderer::Set_GrassField(const GRASS_FIELD_DESC& desc)
+{
+    m_GrassField = desc;
+    const _vector vWind = XMVector2Normalize(XMVectorSet(desc.WindDirection.x, desc.WindDirection.y, 0.f, 0.f));
+    m_GrassField.WindDirection = _float2(XMVectorGetX(vWind), XMVectorGetY(vWind));
+    if (m_GrassField.TrampleTexel <= 0.f)
+        m_GrassField.TrampleTexel = 0.5f;
+    if (m_GrassField.FadeRange <= 0.f)
+        m_GrassField.FadeRange = 1.f;
+
+    const _uint width = static_cast<_uint>(ceilf(m_GrassField.TrampleSize / m_GrassField.TrampleTexel));
+    if (m_TrampleBuffer != nullptr && width == m_TrampleWidth)
+        return;
+    if (m_TrampleBuffer != nullptr)
+    {
+        m_GameInstance->Flush_CommandQueue();   // 지난 프레임들이 아직 읽고 있을 수 있다
+        Safe_Release(m_TrampleBuffer);
+    }
+
+    // 눌림 맵: float4 (xy 눕는 방향, z 눌린 정도, w 안 씀) x 폭 x 폭. Compute 가 매 프레임 읽고 고쳐 쓰는 버퍼 하나 (프레임마다 따로 둘 필요 없다:
+    // 한 큐에서 프레임 순서대로 실행되고, 지난 프레임 결과를 이어받아야 하니까)
+    const CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT);
+    const CD3DX12_RESOURCE_DESC desc4 = CD3DX12_RESOURCE_DESC::Buffer(static_cast<UINT64>(width) * width * sizeof(_float4), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    if (FAILED(m_Device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc4, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_TrampleBuffer))))
+    {
+        MSG_BOX("Failed to Create : Grass trample buffer");
+        m_TrampleWidth = 0;
+        return;
+    }
+    m_TrampleWidth = width;
+    m_TrampleReset = true;      // 첫 디스패치에서 0 으로 채운다
+}
+
+void CRenderer::Set_GrassStampers(const GrassStamper* pStampers, _uint count, float fTimeDelta)
+{
+    m_GrassStamperCount = min(count, static_cast<_uint>(MAX_GRASS_STAMPERS));
+    if (pStampers != nullptr && m_GrassStamperCount > 0)
+        memcpy(m_GrassStampers, pStampers, sizeof(GrassStamper) * m_GrassStamperCount);
+    const float dt = min(max(fTimeDelta, 0.f), 0.1f);     // 로딩 같은 긴 프레임에 한 번에 다 회복하지 않게
+    m_GrassDeltaTime += dt;
+    m_GrassTime += dt;
+}
+
+// 눌림 맵 Compute: 텍셀마다 (1) 눌린 정도를 시간만큼 회복 (2) 탱크 차체 사각형 안이면 다시 눌러 방향을 기록.
+// 맵 전체(폭 x 폭)를 매 프레임 돈다: 1200 x 1200 = 144만 스레드지만 텍셀 하나에 몇 줄이라 짧다 (PIX "Grass Trample")
+void CRenderer::Dispatch_GrassTrample()
+{
+    if (m_TrampleBuffer == nullptr || m_TrampleWidth == 0)
+        return;
+
+    CFrameResource* pFrame = m_GameInstance->Get_Current_FrameResource();
+    if (m_GrassStamperCount > 0)
+        pFrame->m_GrassStamperBuffer->CopyRange(0, m_GrassStampers, m_GrassStamperCount);
+
+    CScopedGpuEvent gpuEvent(m_CommandList, L"Grass Trample");
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_TrampleBuffer,
+        D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+
+    struct TRAMPLE_CONSTANTS { _float2 Origin; float Texel; UINT Width; float DeltaTime; float RecoverRate; UINT StamperCount; UINT Reset; } tc{};
+    tc.Origin = m_GrassField.TrampleOrigin;
+    tc.Texel = m_GrassField.TrampleTexel;
+    tc.Width = m_TrampleWidth;
+    tc.DeltaTime = m_GrassDeltaTime;
+    tc.RecoverRate = (m_GrassField.RecoverSeconds > 0.f) ? 1.f / m_GrassField.RecoverSeconds : 1.f;
+    tc.StamperCount = m_GrassStamperCount;
+    tc.Reset = m_TrampleReset ? 1u : 0u;
+
+    m_CommandList->SetComputeRootSignature(m_GameInstance->GetRootSignature("TrampleRS"));
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("TramplePSO"));
+    m_CommandList->SetComputeRoot32BitConstants(0, sizeof(TRAMPLE_CONSTANTS) / 4, &tc, 0);
+    m_CommandList->SetComputeRootShaderResourceView(1, pFrame->m_GrassStamperBuffer->Resource()->GetGPUVirtualAddress());
+    m_CommandList->SetComputeRootUnorderedAccessView(2, m_TrampleBuffer->GetGPUVirtualAddress());
+    m_CommandList->Dispatch((m_TrampleWidth + 7) / 8, (m_TrampleWidth + 7) / 8, 1);     // Trample.hlsl numthreads(8, 8, 1)
+
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_TrampleBuffer,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));     // 풀 VS 가 읽는다
+
+    m_TrampleReset = false;
+    m_GrassStamperCount = 0;    // 다음 프레임에 게임이 다시 넣는다 (안 넣으면 누르는 것 없음)
+    m_GrassDeltaTime = 0.f;
+}
+
+// DefaultRS slot 16 (b5) 풀 상수 12개 + slot 17 (t8 space1) 눌림 맵. Default.hlsl 의 cbGrass 와 순서가 같아야 한다
+void CRenderer::Bind_GrassParams()
+{
+    struct GRASS_CONSTANTS {
+        _float2 WindDirection; float WindStrength; float MaxDistance;
+        _float2 TrampleOrigin; float TrampleTexel; UINT TrampleWidth;
+        float FadeRange; float Time; float Pad0, Pad1;
+    } gc{};
+    gc.WindDirection = m_GrassField.WindDirection;
+    gc.WindStrength = m_GrassField.WindStrength;
+    gc.MaxDistance = m_GrassField.MaxDistance;
+    gc.TrampleOrigin = m_GrassField.TrampleOrigin;
+    gc.TrampleTexel = m_GrassField.TrampleTexel;
+    gc.TrampleWidth = (m_TrampleBuffer != nullptr) ? m_TrampleWidth : 0u;     // 0 이면 셰이더가 눌림 맵을 안 읽는다
+    gc.FadeRange = m_GrassField.FadeRange;
+    gc.Time = m_GrassTime;
+    static_assert(sizeof(GRASS_CONSTANTS) == 12 * 4, "DefaultRS slot 16 = 루트 상수 12개");
+    m_CommandList->SetGraphicsRoot32BitConstants(16, 12, &gc, 0);
+    // 눌림 맵이 없어도 루트 SRV 를 빈 주소로 두지 않는다 (셰이더는 폭 0 이면 안 읽는다)
+    const D3D12_GPU_VIRTUAL_ADDRESS trample = (m_TrampleBuffer != nullptr) ? m_TrampleBuffer->GetGPUVirtualAddress()
+        : m_GameInstance->Get_Current_FrameResource()->Get_ObjectBufferAddress();
+    m_CommandList->SetGraphicsRootShaderResourceView(17, trample);
 }
 
 void CRenderer::Render_UI()
@@ -1333,6 +1756,9 @@ CComponent* CRenderer::Clone(void* pArg)
 void CRenderer::Free()
 {
     ResetRenderObjects();
+    Release_StaticBuffers();
+    m_StaticInstances.clear();
+    Safe_Release(m_TrampleBuffer);
     Safe_Release(m_InstancedCmdSignature);
     __super::Free();
 }

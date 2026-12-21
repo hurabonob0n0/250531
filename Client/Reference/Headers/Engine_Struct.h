@@ -77,9 +77,22 @@ namespace Engine
 		UINT		ObjectIndex;	/* 16 : 오브젝트 버퍼 칸 */
 		UINT		ArgIndex;		/* 20 : 인자 버퍼 칸 (보이면 그 인자의 InstanceCount 를 1 올린다) */
 		UINT		VisibleBase;	/* 24 : = 그 인자의 ObjectBase. 보이는 칸 번호를 visible[VisibleBase + slot] 에 쓴다 */
-		UINT		Pad;			/* 28 */
+		float		MaxDistance;	/* 28 : 카메라에서 이보다 멀면 안 그린다 (풀 LOD). 0 = 거리 제한 없음 */
 	};
 	static_assert(sizeof(CullInstance) == 32, "CullInstance 크기가 Cull.hlsl 과 달라짐");
+
+	/* 풀숲 (6주차): 풀을 누르는 것 하나 (탱크). 눌림 맵 Compute(Shaders1/Trample.hlsl)가 읽는다. 32B, Trample.hlsl 의 GrassStamper 와 같아야 한다.
+	   차체 바닥 사각형(월드 xz) 안을 누르고, 양쪽 궤도 폭 안은 완전히 눕힌다 */
+	struct ENGINE_DLL GrassStamper
+	{
+		XMFLOAT2	Position;		/* 0  : 사각형 중심 (월드 xz) */
+		XMFLOAT2	Forward;		/* 8  : 차체 앞 방향 (월드 xz, 단위 벡터) */
+		float		HalfLength;		/* 16 : 앞뒤 반 길이 */
+		float		HalfWidth;		/* 20 : 좌우 반 폭 */
+		float		TrackWidth;		/* 24 : 궤도 폭 (가장자리에서 이만큼이 궤도) */
+		float		MoveSign;		/* 28 : +1 전진, -1 후진, 0 정지 (풀이 눕는 방향 = Forward x 부호) */
+	};
+	static_assert(sizeof(GrassStamper) == 32, "GrassStamper 크기가 Trample.hlsl 과 달라짐");
 
 	/* GPU 주도 렌더링 2단계: ExecuteIndirect 인자 하나 (= 메시 하나를 N 개 인스턴스로 그리기). 56B
 	   커맨드 시그니처(CRenderer::Create_CommandSignatures)의 인자 순서와 똑같아야 한다. GPU 는 인자를 빈틈없이 이어서 읽는다.

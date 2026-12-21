@@ -8,7 +8,7 @@ struct CullInstance             // Engine_Struct.h 의 CullInstance 와 같아�
     uint   ObjectIndex;
     uint   ArgIndex;
     uint   VisibleBase;
-    uint   Pad;
+    float  MaxDistance;
 };
 
 cbuffer cbCullDebug : register(b0)     // 루트 상수 36개
@@ -18,7 +18,7 @@ cbuffer cbCullDebug : register(b0)     // 루트 상수 36개
     uint     gFirst;                    // 메인 패스 컬링 입력의 첫 칸
     uint     gCount;
     uint     gMode;                     // 0 구, 1 절두체
-    uint     gDebugPad;
+    uint     gFlagBase;                 // 6주차: 결과 플래그 시작 칸 (동적 0, 정적 STATIC_FLAG_BASE)
 };
 
 StructuredBuffer<CullInstance> gInstances : register(t0);
@@ -75,7 +75,7 @@ VertexOut VS(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
     const float3 dir = (circle == 0) ? float3(c, 0.f, s) : (circle == 1) ? float3(c, s, 0.f) : float3(0.f, c, s);
 
     vout.PosH = mul(float4(sphere.xyz + dir * sphere.w, 1.f), gViewProj);
-    vout.Color = gCullFlags[index] ? float4(0.f, 1.2f, 0.2f, 1.f) : float4(1.5f, 0.1f, 0.1f, 1.f);
+    vout.Color = gCullFlags[gFlagBase + index] ? float4(0.f, 1.2f, 0.2f, 1.f) : float4(1.5f, 0.1f, 0.1f, 1.f);
     return vout;
 }
 

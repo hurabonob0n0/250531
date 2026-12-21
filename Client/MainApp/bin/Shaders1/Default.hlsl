@@ -43,6 +43,104 @@ struct VertexOut
 	nointerpolation uint3 ObjInfo : OBJINFO;
 };
 
+#ifdef GRASS
+//---------------------------------------------------------------------------------------
+// 6주차 풀숲: 덤불(인스턴스) 하나 = 풀잎 여러 장. 풀잎 모양은 정점 셰이더가 만든다.
+// 덤불 메시(CVIBuffer_GrassClump)의 정점은 위치가 아니라 '풀잎 매개변수'다:
+//   PosL.xz    = 풀잎 뿌리 (덤불 공간),            PosL.y     = 풀잎 길이 (m)
+//   NormalL.xz = 풀잎 면이 보는 방향 (덤불 공간),  NormalL.y  = 원래 휘어진 정도 (0~1)
+//   TexC.x     = 폭 방향 0 왼쪽 / 1 오른쪽 / 0.5 끝, TexC.y   = 뿌리 0 → 끝 1
+//   TangentU.x = 뿌리 폭 (m),                      TangentU.y = 풀잎마다 다른 난수 (0~1)
+// 풀잎 = 2차 베지어 곡선 (P0 뿌리, P1 무릎, P2 끝). 끝이 가는 방향 = 위 + (원래 휨 + 바람 + 눌림)의 수평 성분.
+// 인스턴스 데이터(월드 행렬)는 안 바뀐다 = GPU 상주. 바람은 시간·위치로 계산하고, 눌림은 눌림 맵(Trample.hlsl)에서 읽는다
+//---------------------------------------------------------------------------------------
+float GrassHash(float2 p)
+{
+    return frac(sin(dot(p, float2(12.9898f, 78.233f))) * 43758.5453f);
+}
+
+float3 SampleTrample(float2 xz)
+{
+    float3 result = float3(0.f, 0.f, 0.f);
+    const float2 cell = floor((xz - gTrampleOrigin) / gTrampleTexel);
+    if (gTrampleWidth > 0 && all(cell >= 0.f) && all(cell < (float)gTrampleWidth))     // 0 = 눌림 맵 없음
+        result = gTrample[(uint)cell.y * gTrampleWidth + (uint)cell.x].xyz;
+    return result;
+}
+
+VertexOut VS(VertexIn vin, uint instanceID : SV_InstanceID)
+{
+    VertexOut vout = (VertexOut)0.0f;
+
+    ObjectData obj = LoadObjectData(instanceID);        // visible 버퍼 → 정적 오브젝트 버퍼 (slot 12 = Default 힙 정적 버퍼)
+    const float4x4 world = obj.WorldMat;
+    vout.ObjInfo = uint3(obj.MaterialIndex, obj.ObjectType, obj.Team);
+
+    const float  scale = length(world[0].xyz);
+    const float3 rootW = mul(float4(vin.PosL.x, 0.f, vin.PosL.z, 1.f), world).xyz;
+    float2 face = mul(float3(vin.NormalL.x, 0.f, vin.NormalL.z), (float3x3)world).xz;
+    face = (dot(face, face) > 1e-8f) ? normalize(face) : float2(1.f, 0.f);
+    const float t    = vin.TexC.y;
+    const float side = vin.TexC.x * 2.f - 1.f;
+    const float rnd  = vin.TangentU.y;
+
+    // 거리 페이드: 컬링 CS 가 MaxDistance 너머 덤불을 빼기 전에 풀잎을 줄여 갑자기 사라지지 않게
+    const float dist = distance(rootW, gEyePosW);
+    const float fade = saturate((gGrassMaxDistance - dist) / gGrassFadeRange);
+    const float h = vin.PosL.y * scale * fade;
+
+    // 눌림 (탱크가 지나간 자리). smoothstep: 회복 마지막에 천천히 일어선다
+    const float3 trample = SampleTrample(rootW.xz);
+    const float  press = smoothstep(0.f, 1.f, trample.z);
+
+    // 바람: 바람 방향으로 흘러가는 큰 물결(돌풍) + 풀잎마다 작은 떨림. 눌린 풀은 안 흔들린다
+    const float phase = dot(rootW.xz, gWindDir) * 0.11f - gGrassTime * 1.7f;
+    const float gust = 0.55f + 0.45f * sin(phase) * (0.6f + 0.4f * sin(phase * 0.37f + 1.3f));
+    const float flutter = sin(gGrassTime * (4.f + 3.f * rnd) + rnd * 37.f) * 0.12f;
+    float2 windH = gWindDir * (gWindStrength * gust * (0.7f + 0.6f * rnd))
+                 + float2(-gWindDir.y, gWindDir.x) * (flutter * gWindStrength);
+    windH *= (1.f - press);
+
+    // 끝이 가는 방향: 위(1) + 수평 성분(원래 휨 + 바람 + 눌림). 눌림 4 = 거의 눕는다 (약 76도)
+    const float2 H = face * vin.NormalL.y + windH + trample.xy * (press * 4.f);
+    const float3 up = float3(0.f, 1.f, 0.f);
+    float3 tipDir = normalize(float3(H.x, 1.f, H.y));
+    tipDir.y = max(tipDir.y, 0.06f);        // 눌려도 땅 밑으로 안 들어가게
+    tipDir = normalize(tipDir);
+
+    // 2차 베지어: 서 있을 때는 무릎(P1)이 거의 수직이라 끝쪽만 휘고, 눌리면 무릎도 끝 방향으로 누워 뿌리부터 눕는다
+    const float3 P0 = rootW;
+    const float3 P1 = P0 + normalize(lerp(up, tipDir, 0.35f + 0.65f * press)) * (h * 0.5f);
+    const float3 P2 = P0 + tipDir * h;
+    const float  u = 1.f - t;
+    const float3 center = u * u * P0 + 2.f * u * t * P1 + t * t * P2;
+    const float3 along = normalize(2.f * u * (P1 - P0) + 2.f * t * (P2 - P1) + float3(0.f, 1e-5f, 0.f));
+
+    // 폭: 면이 보는 방향에 수직인 수평 방향. 끝으로 갈수록 가늘게
+    const float3 widthDir = float3(-face.y, 0.f, face.x);
+    // 멀수록 넓게: 풀잎이 화면에서 1픽셀보다 가늘어지면 점으로 깜빡이고 바닥이 비쳐 보인다 (풀 렌더링에서 흔히 쓰는 방법)
+    const float  farWiden = 1.f + 2.5f * saturate(dist / 80.f);
+    const float  width = vin.TangentU.x * scale * farWiden * (1.f - t * sqrt(t)) * fade;
+    const float3 posW = center + widthDir * (side * width * 0.5f);
+
+    // 노멀: 풀잎 면 노멀을 카메라 쪽으로 돌리고(양면) 위쪽과 섞는다 (풀밭이 부드럽게 보이도록 흔히 쓰는 방법)
+    float3 n = normalize(cross(widthDir, along));
+    if (dot(n, gEyePosW - posW) < 0.f)
+        n = -n;
+    n = normalize(lerp(n, up, 0.45f));
+
+    vout.PosW = posW;
+    vout.NormalW = n;
+    vout.TangentW = widthDir;
+    vout.PosH = mul(float4(posW, 1.f), gViewProj);
+    vout.ShadowPosH = mul(float4(posW, 1.f), gShadowTransform);
+
+    // 색 텍스처(GrassColor.dds): 세로 = 끝(밝음, v 0) → 뿌리(어두움, v 1), 가로 = 덤불마다 다른 색 (마른 풀 ~ 초록)
+    // 눌린 풀은 끝 쪽 색(밝고 누런)으로: 꺾여 누운 풀잎은 밝게 보여 바퀴 자국이 드러난다
+    vout.TexC = float2(GrassHash(world[3].xz), (1.f - t) * (1.f - 0.7f * press));
+    return vout;
+}
+#else
 VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
 {
 	VertexOut vout = (VertexOut)0.0f;
@@ -114,6 +212,7 @@ VertexOut VS(VertexIn vin, uint vertexID : SV_VertexID, uint instanceID : SV_Ins
 	
     return vout;
 }
+#endif // GRASS
 
 //---------------------------------------------------------------------------------------
 // Object tints: terrain play area (gObjPad0 == 1) and team color (gObjPad1, Mesh.cpp).

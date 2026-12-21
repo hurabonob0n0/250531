@@ -34,6 +34,7 @@ public:
 	// 1 = root SRV t0 (cull instances), 2 = root UAV u0 (indirect args, raw), 3 = root UAV u1 (visible object indices)
 	CRootSignature* CreateCullRootSignature();
 	CRootSignature* CreateCullDebugRootSignature();	// debug view of culling bounding spheres (graphics)
+	CRootSignature* CreateTrampleRootSignature();	// week 6 grass: trample map compute (recover + tank footprints)
 	 
 	vector<D3D12_ROOT_PARAMETER>	mParams{};
 	vector<D3D12_DESCRIPTOR_RANGE>	mRanges{};

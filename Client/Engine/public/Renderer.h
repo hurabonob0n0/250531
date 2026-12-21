@@ -18,6 +18,7 @@ public:
 		IP_DEFAULT,		// Default.hlsl  (InstancedPSO / GBufferInstancedPSO / ShadowInstancedPSO): 나무, 탱크, 지형
 		IP_POSNOR,		// Default3.hlsl (InstancedPosNorPSO / GBufferInstancedPosNorPSO): 드론, 제트기. 그림자 없음
 		IP_SKINNED,		// Default.hlsl SKINNED (Instanced/GBufferInstanced/ShadowInstanced SkinnedPSO): 캐릭터. ExtraIndex = 본 팔레트 첫 칸
+		IP_GRASS,		// Default.hlsl GRASS (GrassPSO / GBufferGrassPSO): 풀 덤불 (6주차). 메인 패스만, 정점 셰이더가 바람·눌림으로 풀잎을 휜다
 		IP_END
 	};
 	/* 어느 패스에서 그릴지 (비트). 지형처럼 패스마다 컬링 결과가 다른 것만 나눠서 넘긴다 */
@@ -33,6 +34,19 @@ public:
 		UINT					StartIndex = 0;
 		INT						BaseVertex = 0;
 		const _float4*			pLocalSphere = nullptr;		// 3단계 컬링용 경계 구 (메시 공간, xyz 중심 w 반지름). nullptr = pMesh->Get_LocalSphere()
+		float					MaxDistance = 0.f;			// 카메라에서 이보다 멀면 컬링 CS 가 뺀다 (풀 LOD). 0 = 제한 없음
+	};
+
+	/* 풀숲 (6주차). CGrass 가 Initialize 에서 한 번 넘긴다 */
+	struct GRASS_FIELD_DESC {
+		_float2	TrampleOrigin = { -300.f, -300.f };	// 눌림 맵이 덮는 정사각형의 (최소 x, 최소 z) 모서리
+		float	TrampleSize = 600.f;					// 한 변 (m)
+		float	TrampleTexel = 0.5f;					// 텍셀 하나 (m)
+		_float2	WindDirection = { 1.f, 0.35f };			// 월드 xz (정규화한다)
+		float	WindStrength = 0.35f;					// 풀잎 끝이 바람에 밀리는 정도 (풀잎 길이 대비)
+		float	MaxDistance = 110.f;					// 이보다 먼 덤불은 컬링 CS 가 빼고, 그 직전 FadeRange 동안 정점 셰이더가 풀잎을 줄인다
+		float	FadeRange = 25.f;
+		float	RecoverSeconds = 9.f;					// 완전히 눌린 풀이 다시 서는 데 걸리는 시간
 	};
 
 public:
@@ -57,6 +71,7 @@ public:
 	static const wchar_t* Get_RenderPathName();	// current render path (L key) for the window title
 	static void Set_StatusExtraLines(const wstring& lines);
 	static void Set_StatusMeasureText(const wstring& text);	// [measure] one status console line (tree count etc.)
+	static void Set_StatusMeasureText2(const wstring& text);	// week 6: second line (grass clump count)
 	static void Mark_FrameCpuStart();	// [measure] right after the fence wait (CGameInstance::Update). CPU time = here .. just before Present	// extra lines for the status console (e.g. animation state), one per \n
 
 	/* GPU 주도 렌더링 2단계: 오브젝트는 Draw 를 직접 부르지 않고 "이 메시를 이 데이터로 하나 그려 달라" 고 제출만 한다.
@@ -68,6 +83,20 @@ public:
 	void Submit_Instance(CVIBuffer* pMesh, const ObjectData& data, const TrackDeformData* pTrack = nullptr);
 	/* Submit_Instance 의 일반형: 셰이더 종류, 패스, 인덱스 구간까지 정한다. 같은 (종류, 정점·인덱스 버퍼, 구간) 끼리 한 인자로 묶인다 */
 	void Submit_Draw(CVIBuffer* pMesh, const ObjectData& data, const SUBMIT_DESC& desc);
+
+	/* 정적 오브젝트 GPU 상주 (6주차): 움직이지 않는 것은 매 프레임 제출하지 않고 한 번만 등록한다.
+	   등록하거나 지우면 다음 Render() 시작에서 정적 버퍼 전체를 다시 만든다 (GPU 를 기다리므로 로딩·드문 변경에만).
+	   그 뒤로 매 프레임 CPU 는 아무것도 안 하고, GPU 가 컬링 → ExecuteIndirect 만 한다.
+	   owner: 지울 때 쓰는 이름표 (보통 this). 오브젝트가 사라질 때 Clear_Static(this) 를 불러야 한다. pMesh 는 다시 만들 때까지 살아 있어야 한다.
+	   탱크 궤도(pTrack)는 받지 않는다 (매 프레임 바뀌는 데이터는 Submit_Draw 로) */
+	void Submit_Static(const void* owner, CVIBuffer* pMesh, const ObjectData& data, const SUBMIT_DESC& desc = SUBMIT_DESC{});
+	void Clear_Static(const void* owner);
+	size_t Get_StaticCount() const { return m_StaticInstances.size(); }
+
+	/* 풀숲 (6주차): 눌림 맵을 만든다 (한 번). 그 뒤로 매 프레임 Render() 가 Compute 로 회복 + 발자국 찍기 */
+	void Set_GrassField(const GRASS_FIELD_DESC& desc);
+	/* 이번 프레임 풀을 누르는 것 (탱크). LateTick 에서 매 프레임 부른다. fTimeDelta 로 회복과 바람 시간을 진행한다 */
+	void Set_GrassStampers(const GrassStamper* pStampers, _uint count, float fTimeDelta);
 
 private:
 	vector<CRenderObject*> m_vRenderObjects[RG_END];
@@ -88,6 +117,22 @@ private:
 		bool			HasTrack;
 		TrackDeformData	Track;
 		_float4			WorldSphere;	// 3단계: 월드 공간 경계 구 (컬링 CS 입력)
+		float			MaxDistance;	// 6주차: 거리 컷 (0 = 없음)
+	};
+	/* 6주차 정적 인스턴스: SubmittedInstance 에서 궤도만 뺀 것 + 주인. 묶기 규칙은 똑같다 (같은 이름의 멤버로 같은 템플릿 함수를 쓴다) */
+	struct StaticInstance {
+		_uint			Pipeline;
+		UINT64			VBKey;
+		UINT64			IBKey;
+		UINT			StartIndex;
+		UINT			IndexCount;
+		INT				BaseVertex;
+		_uint			PassMask;
+		CVIBuffer*		pMesh;
+		ObjectData		Data;
+		_float4			WorldSphere;
+		float			MaxDistance;
+		const void*		Owner;
 	};
 	struct ARG_RANGE { _int First = -1; _uint Count = 0; };		// 인자 버퍼 안에서 (패스, 종류) 하나의 구간
 	vector<SubmittedInstance>	m_SubmittedInstances;			// 이번 프레임 제출분. Build_IndirectDraws 가 비운다
@@ -95,6 +140,30 @@ private:
 	ARG_RANGE					m_ArgRanges[IPASS_END][IP_END];	// 이번 프레임 인자 구간. Count 0 = 그릴 것 없음
 	ARG_RANGE					m_ArgTotal;						// 3단계: 이번 프레임 인자 전체 구간 (템플릿 → GPU 인자 버퍼 복사 범위)
 	ARG_RANGE					m_CullRanges[IPASS_END];		// 3단계: 패스별 컬링 입력 구간 (m_CullInstanceBuffer)
+
+	/* 6주차 정적 오브젝트 GPU 상주 */
+	vector<StaticInstance>		m_StaticInstances;				// 등록된 것 전부 (CPU 사본. 다시 만들 때만 읽는다)
+	bool						m_StaticDirty = false;			// 다음 Render() 시작에서 정적 버퍼를 다시 만든다
+	bool						m_StaticCopyPending = false;	// 스테이징 → Default 힙 복사를 이번 커맨드 리스트에 기록해야 한다
+	ID3D12Resource*				m_StaticObjectBuffer = nullptr;	// Default 힙 ObjectData x 개수. 그릴 때 slot 12 를 이걸로 바꾼다
+	ID3D12Resource*				m_StaticCullBuffer = nullptr;	// Default 힙 CullInstance x (패스별 개수 합). 컬링 CS slot 1
+	ID3D12Resource*				m_StaticStaging = nullptr;		// 업로드 힙: [오브젝트][컬링 입력] 한 번에 복사
+	UINT64						m_StaticObjectBytes = 0, m_StaticCullBytes = 0;
+	CUploadBuffer<IndirectDrawArgs>* m_StaticArgTemplate = nullptr;	// 정적 인자 템플릿 (InstanceCount 0). 매 프레임 GPU 인자 버퍼의 정적 구역으로 복사
+	_uint						m_StaticArgCount = 0;
+	ARG_RANGE					m_StaticArgRanges[IPASS_END][IP_END];	// First = GPU 인자 버퍼 안 절대 칸 (MAX_INDIRECT_DRAWS 부터)
+	ARG_RANGE					m_StaticCullRanges[IPASS_END];			// m_StaticCullBuffer 안 구간
+	ARG_RANGE					m_StaticCullSubRanges[IPASS_END][IP_END];	// 디버그 보기(Z)용: 종류별 컬링 입력 구간
+
+	/* 6주차 풀숲 */
+	ID3D12Resource*				m_TrampleBuffer = nullptr;		// Default 힙 float4 x 폭 x 폭. 프레임마다 Compute 가 읽고 쓴다 (모든 프레임이 같은 버퍼)
+	GRASS_FIELD_DESC			m_GrassField{};
+	_uint						m_TrampleWidth = 0;				// 0 = 풀숲 없음
+	bool						m_TrampleReset = true;
+	GrassStamper				m_GrassStampers[MAX_GRASS_STAMPERS] = {};
+	_uint						m_GrassStamperCount = 0;
+	float						m_GrassDeltaTime = 0.f;			// 이번 프레임 회복량 계산용 (Set_GrassStampers 가 넣고 Dispatch 가 0 으로)
+	float						m_GrassTime = 0.f;				// 바람 위상
 
 private:
 	class CGameInstance* m_GameInstance;
@@ -113,6 +182,11 @@ private:
 	void Render_CullDebug();	// 3단계 디버그: Z 키 = 경계 구(초록 보임 / 빨강 잘림), Q 키로 고정한 컬링 절두체(노랑)	// 3단계: 인자 템플릿 복사 → 컬링 CS (패스마다) → 배리어. Render() 의 커맨드 리스트 리셋 직후
 	void Build_IndirectDraws();	// Render() 시작: 제출분을 메시별로 정렬 → 오브젝트 버퍼 + 간접 인자 버퍼 채우기
 	HRESULT Create_CommandSignatures();
+	void Build_StaticDraws();		// 6주차: 정적 인스턴스 → 정렬·묶기 → 스테이징 + 정적 인자 템플릿 (GPU 대기 후 버퍼를 새로 만든다)
+	void Upload_StaticBuffers();	// 6주차: 스테이징 → Default 힙 복사 기록 (Build_StaticDraws 다음 커맨드 리스트에서 한 번)
+	void Release_StaticBuffers();
+	void Dispatch_GrassTrample();	// 6주차: 눌림 맵 Compute (회복 + 발자국). 컬링 다음, 그래픽 패스 전
+	void Bind_GrassParams();		// 6주차: DefaultRS slot 16 풀 상수, slot 17 눌림 맵
 	void Bind_ObjectBuffer();		// DefaultRS slot 12: this frame object buffer, slot 13: object base = 0, slot 14: track deform buffer
 	void Bind_DefaultRS_for_MainPass();	// DefaultRS + PassCB(0) + shadow map + texture table + debug mode
 	void Bind_TrackRig();				// DefaultRS slot 11: tank track rig buffer (TrackLinkMove in Common.hlsl)

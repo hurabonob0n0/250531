@@ -42,6 +42,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_RootSignatureMgr->Register("DeferredLightingRS", CRootSignature::Create()->CreateDeferredLightingRootSignature());
 	m_RootSignatureMgr->Register("CullRS", CRootSignature::Create()->CreateCullRootSignature());	// GPU 주도 렌더링 3단계 (compute)
 	m_RootSignatureMgr->Register("CullDebugRS", CRootSignature::Create()->CreateCullDebugRootSignature());	// 3단계 경계 구 디버그 보기
+	m_RootSignatureMgr->Register("TrampleRS", CRootSignature::Create()->CreateTrampleRootSignature());	// 6주차 풀 눌림 맵 (compute)
 
 	//ShaderMgr
 	m_ShaderMgr = CShader_Mgr::Get_Instance();
@@ -114,6 +115,12 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_ShaderMgr->AddShader("CullCS", CShader::ST_CS, L"../bin/Shaders1/Cull.hlsl", nullptr);
 	m_ShaderMgr->AddShader("CullDebugVS", CShader::ST_VS, L"../bin/Shaders1/CullDebug.hlsl", nullptr);
 	m_ShaderMgr->AddShader("CullDebugPS", CShader::ST_PS, L"../bin/Shaders1/CullDebug.hlsl", nullptr);
+	// 6주차 풀숲: 덤불 메시의 풀잎을 정점 셰이더가 휘게 만든다 (바람 + 눌림 맵). PS 는 DefaultPS / GBufferPS 그대로
+	{
+		static const D3D_SHADER_MACRO grassDefines[] = { { "OBJECT_BUFFER", "1" }, { "GRASS", "1" }, { nullptr, nullptr } };
+		m_ShaderMgr->AddShader("GrassVS", CShader::ST_VS, L"../bin/Shaders1/Default.hlsl", grassDefines);
+		m_ShaderMgr->AddShader("TrampleCS", CShader::ST_CS, L"../bin/Shaders1/Trample.hlsl", nullptr);
+	}
 
 	//PSOMgr
 	// 렌더타겟 포맷 기준으로 PSO 를 두 묶음으로 나눈다 (PSO 의 RTVFormats 는 실제 바인딩한 RT 포맷과 같아야 한다)
@@ -419,6 +426,29 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
 			setForShadow()->
 			Create_PSO());
+
+		// IP_GRASS (6주차 풀숲): 정점 셰이더만 GRASS, 양면(풀잎은 얇은 판)이라 컬링 끔. 그림자는 드리우지 않는다 (받기만)
+		m_PSOMgr->AddPSO("GrassPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("GrassVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("DefaultPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			SetRTVFormat(HDR_FORMAT)->
+			set_Cull_None()->
+			Create_PSO());
+
+		m_PSOMgr->AddPSO("GBufferGrassPSO", CPSO::Create()->
+			SetInputLayout(CPSO::IT_MESH)->
+			SetVS(m_ShaderMgr->GetShaderObj("GrassVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("GBufferPS"))->
+			SetRS(m_RootSignatureMgr->Get("DefaultRS"))->
+			SetRTVFormats(GBUFFER_COUNT, gbufferFormats)->
+			set_Cull_None()->
+			Create_PSO());
+
+		// 풀 눌림 맵: 회복 + 탱크 발자국 (Compute)
+		m_PSOMgr->AddPSO("TramplePSO", CPSO::Create()->Create_ComputePSO(
+			m_RootSignatureMgr->Get("TrampleRS"), m_ShaderMgr->GetShaderObj("TrampleCS")));
 	}
 
 	//Renderer

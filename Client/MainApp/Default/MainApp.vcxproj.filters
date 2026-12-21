@@ -213,6 +213,9 @@
     <ClInclude Include="..\public\Tree.h">
       <Filter>01.DefaultObj\Trees</Filter>
     </ClInclude>
+    <ClInclude Include="..\public\Grass.h">
+      <Filter>01.DefaultObj\Trees</Filter>
+    </ClInclude>
     <ClInclude Include="..\public\GameLobby.h">
       <Filter>97.ForLobby\97-00.GameLobby</Filter>
     </ClInclude>
@@ -383,6 +386,9 @@
     <ClCompile Include="..\private\Tree.cpp">
       <Filter>01.DefaultObj\Trees</Filter>
     </ClCompile>
+    <ClCompile Include="..\private\Grass.cpp">
+      <Filter>01.DefaultObj\Trees</Filter>
+    </ClCompile>
     <ClCompile Include="..\private\GameLobby.cpp">
       <Filter>97.ForLobby\97-00.GameLobby</Filter>
     </ClCompile>
@@ -542,6 +548,9 @@
       <Filter>shader</Filter>
     </FxCompile>
     <FxCompile Include="..\bin\Shaders1\Cull.hlsl">
+      <Filter>shader</Filter>
+    </FxCompile>
+    <FxCompile Include="..\bin\Shaders1\Trample.hlsl">
       <Filter>shader</Filter>
     </FxCompile>
   </ItemGroup>

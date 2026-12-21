@@ -10,6 +10,7 @@
 #include "UICrossHair.h"
 #include "WinningTeam.h"
 #include "Tree.h"
+#include "Grass.h"
 #include "UIHP.h"
 #include "UIReloading.h"
 #include "UISelectPos.h"
@@ -197,6 +198,7 @@ HRESULT CMainApp::Initialize(HINSTANCE g_hInstance)
 
 	m_GameInstance->Add_PrototypeObject("WinningTeam", CWinningTeam::Create());
 	m_GameInstance->Add_PrototypeObject("Tree", CTree::Create());
+	m_GameInstance->Add_PrototypeObject("Grass", CGrass::Create());	// 6주차 풀숲
 	m_GameInstance->Add_PrototypeObject("Drone", CDrone::Create());
 	m_GameInstance->Add_PrototypeObject("Zet", CZet::Create());
 	m_GameInstance->Add_PrototypeObject("Camera_Drone", CCamera_Drone::Create());
@@ -449,6 +451,7 @@ HRESULT CMainApp::Initialize(HINSTANCE g_hInstance)
 
 
 	m_GameInstance->AddObject("Tree", "Tree", nullptr);
+	m_GameInstance->AddObject("Grass", "Grass", nullptr);	// 6주차 풀숲 (지형 다음: 지형 높이를 읽는다)
 
 	if (bHasCharacter)
 		m_GameInstance->AddObject("Character", "Character", nullptr);

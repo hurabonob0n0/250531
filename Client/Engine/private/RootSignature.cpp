@@ -137,6 +137,12 @@ CRootSignature* CRootSignature::CreateDefaultGraphicsRootSignature()
 	// 컬링 CS 가 채운다. VS 는 gObjectData[gVisibleObjects[gObjectBase + SV_InstanceID]] 로 읽는다
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 7, 1, D3D12_SHADER_VISIBILITY_VERTEX);
 
+	// slot 16: 풀숲 상수 (b5) 12개 = 바람 방향·세기, 그리는 거리, 눌림 맵 위치·크기, 시간 (6주차, Default.hlsl GRASS VS 만 읽는다)
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 5, 0, D3D12_SHADER_VISIBILITY_VERTEX, 12);
+
+	// slot 17: 풀 눌림 맵 StructuredBuffer<float4> gTrample (t8, space1). 루트 SRV, 정점 셰이더만. CRenderer 의 Default 힙 버퍼 하나를 모든 프레임이 같이 쓴다
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 8, 1, D3D12_SHADER_VISIBILITY_VERTEX);
+
 	auto staticSamplers = GetStaticSamplers();
 
 	D3D12_ROOT_SIGNATURE_FLAGS rootSignatureFlags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
@@ -262,7 +268,7 @@ CRootSignature* CRootSignature::CreateDeferredLightingRootSignature()
 // GPU 주도 렌더링 3단계: 절두체 컬링 CS. 전부 루트 인자라 디스크립터 힙이 필요 없다
 CRootSignature* CRootSignature::CreateCullRootSignature()
 {
-	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 0, D3D12_SHADER_VISIBILITY_ALL, 28);	// slot 0: b0 평면 6개 + first, count, enabled, pad
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 0, D3D12_SHADER_VISIBILITY_ALL, 32);	// slot 0: b0 평면 6개 + first, count, enabled, flag base + 카메라 위치(거리 컷)
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 0, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 1: t0 컬링 인스턴스
 	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 0, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 2: u0 간접 인자 (raw, InstanceCount 에 InterlockedAdd)
 	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 1, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 3: u1 보이는 오브젝트 칸 번호
@@ -314,6 +320,36 @@ CRootSignature* CRootSignature::CreateCullDebugRootSignature()
 		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
 	else
 		MSG_BOX("Failed to Serialize : CullDebug RootSignature");
+
+	Safe_Release(signatureBlob);
+	Safe_Release(errBlob);
+
+	return this;
+}
+
+// 풀 눌림 맵 Compute (6주차, Shaders1/Trample.hlsl). 맵 전체를 회복시키고 탱크 발자국을 찍는다
+CRootSignature* CRootSignature::CreateTrampleRootSignature()
+{
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 0, D3D12_SHADER_VISIBILITY_ALL, 8);	// slot 0: b0 맵 원점·텍셀 크기·폭, dt, 회복 속도, 누르는 것 수, 초기화
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 0, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 1: t0 누르는 것 (GrassStamper, FrameResource 업로드 버퍼)
+	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 0, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 2: u0 눌림 맵 (float4)
+
+	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
+	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());
+	rootSignatureDesc.pParameters		= mParams.data();
+	rootSignatureDesc.NumStaticSamplers = 0;
+	rootSignatureDesc.pStaticSamplers	= nullptr;
+	rootSignatureDesc.Flags				= D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+	ID3DBlob* signatureBlob = nullptr;
+	ID3DBlob* errBlob = nullptr;
+	HRESULT hr = D3D12SerializeRootSignature(&rootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signatureBlob, &errBlob);
+	if (errBlob)
+		OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
+	if (SUCCEEDED(hr))
+		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
+	else
+		MSG_BOX("Failed to Serialize : Trample RootSignature");
 
 	Safe_Release(signatureBlob);
 	Safe_Release(errBlob);

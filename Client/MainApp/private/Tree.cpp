@@ -90,6 +90,7 @@ void CTree::Tick(float fTimeDelta)
 	{
 		m_MeasureScale = (m_MeasureScale == 1) ? 10 : (m_MeasureScale == 10) ? 100 : 1;
 		Update_MeasureText();
+		m_StaticDirty = true;	// 6주차: 그릴 나무 수가 바뀌었으니 정적 등록을 다시
 	}
 
 	/*if (m_GameInstance->Key_Down(VK_RETURN))
@@ -128,29 +129,60 @@ void CTree::LateTick(float fTimeDelta)
 			}),
 		m_TreeInfos.end());
 
-	// 쓰러지는 나무(ColTime)와 지워진 나무까지 반영한 뒤 제출한다.
-	// LateTick 은 BeginFrame(펜스 대기) 뒤, 렌더러는 Render() 시작에서 제출분을 이번 프레임 버퍼에 쓴다
-	Submit_Instances();
+	// 6주차: 서 있는 나무는 GPU 에 상주 (집합이 바뀐 프레임에만 다시 등록). 매 프레임은 쓰러지는 나무만 제출한다.
+	// 쓰러진 나무를 지워도(위 erase) 정적 등록은 그대로다: 쓰러지기 시작할 때 이미 정적에서 뺐다
+	if (m_StaticDirty)
+		Register_Static();
+	Submit_Falling();
 }
 
-void CTree::Submit_Instances()
+ObjectData CTree::Make_ObjectData(TreeInfo& TI)
 {
-	// 순서·묶기는 렌더러가 한다 (메시별 정렬 → 메시 하나당 간접 인자 하나)
+	Make_TransformMatrix(TI);
+
+	ObjectData data{};
+	XMStoreFloat4x4(&data.World, XMMatrixTranspose(m_TransformCom->Get_WorldMatrix()));	// CBBinding::Set_WorldMatrix 와 같이 전치 (HLSL column_major)
+	data.MaterialIndex = m_MaterialIndex;
+	// UVScaleOffset 기본값 (1,1,0,0) = 예전 m_TexCoordTransformCom(단위 행렬)과 같다
+	return data;
+}
+
+void CTree::Submit_Tree(TreeInfo& TI, bool bStatic)
+{
+	const ObjectData data = Make_ObjectData(TI);
+	// 메시 인덱스는 예전과 같다: 종류 0, 1 은 메시 1 과 3, 나머지는 메시 1
+	CVIBuffer* meshes[2] = { m_VIBuffers[TI.TreeType]->Get_Mesh(1),
+		(TI.TreeType == 0 || TI.TreeType == 1) ? m_VIBuffers[TI.TreeType]->Get_Mesh(3) : nullptr };
+	for (CVIBuffer* pMesh : meshes)
+	{
+		if (pMesh == nullptr)
+			continue;
+		if (bStatic)
+			m_RendererCom->Submit_Static(this, pMesh, data);	// 기본 SUBMIT_DESC = IP_DEFAULT, 그림자 + 메인
+		else
+			m_RendererCom->Submit_Instance(pMesh, data);
+	}
+}
+
+// 서 있는 나무 전부를 정적으로 다시 등록한다. 행렬 계산·경계 구 계산은 여기서 한 번만 (예전에는 매 프레임 15,000번)
+void CTree::Register_Static()
+{
+	m_StaticDirty = false;
+	m_RendererCom->Clear_Static(this);
 	m_ActiveCount = min(m_TreeInfos.size(), m_BaseCount * m_MeasureScale);
 	for (size_t i = 0; i < m_ActiveCount; ++i)
 	{
-		TreeInfo& TI = m_TreeInfos[i];
-		Make_TransformMatrix(TI);
+		if (!m_TreeInfos[i].isColl)
+			Submit_Tree(m_TreeInfos[i], true);
+	}
+}
 
-		ObjectData data{};
-		XMStoreFloat4x4(&data.World, XMMatrixTranspose(m_TransformCom->Get_WorldMatrix()));	// CBBinding::Set_WorldMatrix 와 같이 전치 (HLSL column_major)
-		data.MaterialIndex = m_MaterialIndex;
-		// UVScaleOffset 기본값 (1,1,0,0) = 예전 m_TexCoordTransformCom(단위 행렬)과 같다
-
-		// 메시 인덱스는 예전과 같다: 종류 0, 1 은 메시 1 과 3, 나머지는 메시 1
-		m_RendererCom->Submit_Instance(m_VIBuffers[TI.TreeType]->Get_Mesh(1), data);
-		if (TI.TreeType == 0 || TI.TreeType == 1)
-			m_RendererCom->Submit_Instance(m_VIBuffers[TI.TreeType]->Get_Mesh(3), data);
+void CTree::Submit_Falling()
+{
+	for (size_t i = 0; i < m_ActiveCount && i < m_TreeInfos.size(); ++i)
+	{
+		if (m_TreeInfos[i].isColl)
+			Submit_Tree(m_TreeInfos[i], false);	// ColTime 으로 매 프레임 기울기가 바뀐다 → 동적
 	}
 }
 
@@ -161,6 +193,8 @@ void CTree::Render()
 
 void CTree::Set_Col_Tree(int index, _float2 ColPos)
 {
+	if (!m_TreeInfos[index].isColl)
+		m_StaticDirty = true;	// 6주차: 이 나무를 정적에서 빼고 동적으로 (쓰러지는 동안 행렬이 바뀐다)
 	m_TreeInfos[index].isColl = true;
 	m_TreeInfos[index].ColPos = ColPos;
 }
@@ -229,6 +263,9 @@ void CTree::Load_TreeInfos()
 
 void CTree::Free()
 {
+	if (m_RendererCom != nullptr)
+		m_RendererCom->Clear_Static(this);	// 6주차: 렌더러가 이 나무들을 계속 그리지 않게 (렌더러는 공유 객체라 나무보다 오래 산다)
+
 	for (auto& VIBuffer : m_VIBuffers)
 		Safe_Release(VIBuffer);
 
