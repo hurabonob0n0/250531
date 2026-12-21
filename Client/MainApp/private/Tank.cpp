@@ -336,19 +336,15 @@ void CTank::Render()
 		{
 			if (Network_Manager::GetInstance()->MyControlTarget==CONTROL_POSIN) {
 
-				//m_RendererCom->ChangePSO("UIPSO");
-				if (m_isQuadTurn < 2)
-				{
-					m_VIBuffer->Render(50);
-					m_isQuadTurn += 1;
-				}
-				
-				//m_RendererCom->ChangePSO("DefaultPSO");
+				/* 이 탱크는 RG_NONBLEND(LateTick) 와 RG_UI(Tick_For_Posin_Image) 둘 다에 등록돼 있다.
+				   [수정 전] 호출 횟수를 셌다: 한 프레임에 그림자 1 + 메인 1 + UI 1 = 3번이라고 보고 1·2번째는 포신, 3번째는 조준 사각형.
+				   8주차 CSM 으로 그림자 패스가 캐스케이드마다 3번 돌면서 한 프레임 5번이 됐고, 세는 순서가 프레임마다 밀려
+				   3프레임 주기로 포신이 빠지거나 UI 패스에 그려지고 조준 사각형이 씬에 그려졌다(포신이 깜빡이고 반투명해 보임).
+				   → 지금 어느 그룹을 그리는 중인지 렌더러에 묻는다 */
+				if (m_RendererCom->Is_RenderingUI())
+					Render_For_Posin_Image();		// RG_UI: 조준 사각형
 				else
-				{
-					Render_For_Posin_Image();
-					m_isQuadTurn = 0;
-				}
+					m_VIBuffer->Render(50);			// RG_NONBLEND: 그림자 캐스케이드마다 + 메인 패스 (포신만)
 			}
 			else
 			{

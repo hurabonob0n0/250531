@@ -2596,6 +2596,7 @@ void CRenderer::Bind_GrassParams()
 
 void CRenderer::Render_UI()
 {
+    m_bRenderingUI = true;          // 탱크 포신 조준 화면: 같은 Render() 가 여기서는 조준 사각형을 그린다
     for (auto& pGameObject : m_vRenderObjects[RG_UI])
     {
         if (!HideUI)                // 숨겨도 등록 때 AddRef 한 것은 똑같이 놓아야 한다
@@ -2603,6 +2604,7 @@ void CRenderer::Render_UI()
 
         Safe_Release(pGameObject);
     }
+    m_bRenderingUI = false;
     m_vRenderObjects[RG_UI].clear();
 }
 

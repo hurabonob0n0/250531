@@ -111,9 +111,14 @@ public:
 	void Clear_Smokes();
 	void Set_SmokeCarvers(const SmokeCarver* pCarvers, _uint count);	// 7주차: 이번 프레임에 연막을 헤치는 탱크들 (CGrass 가 매 프레임)
 
+	/* RG_UI 를 그리는 중인가. 두 그룹(RG_NONBLEND + RG_UI)에 같이 등록한 오브젝트가 Render() 안에서 어느 그룹인지 구분할 때 쓴다.
+	   (RG_NONBLEND 는 그림자 캐스케이드마다 + 메인 패스에서 여러 번 불리므로 호출 횟수로 구분하면 안 된다) */
+	bool Is_RenderingUI() const { return m_bRenderingUI; }
+
 private:
 	vector<CRenderObject*> m_vRenderObjects[RG_END];
 	int PassNum = 2;
+	bool m_bRenderingUI = false;
 
 	/* 2단계 간접 그리기 */
 	struct SubmittedInstance {
