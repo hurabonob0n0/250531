@@ -45,6 +45,7 @@ private:
 	float		m_fYRot_TPS;
 	float		m_fXRot_TPS;
 	float		m_Distance_TPS = 60.f;
+	float		m_fArmLength_TPS = -1.f;		// 8주차: 지형에 막혀 줄어든 실제 거리 (막히면 바로 줄이고, 풀리면 천천히 늘린다). 음수 = 아직 없음
 
 	float		m_fYRot_FPS;
 	float		m_fXRot_FPS;

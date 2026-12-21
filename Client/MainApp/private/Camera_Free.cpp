@@ -55,7 +55,7 @@ HRESULT CCamera_Free::Initialize(void* pArg)
 
 	m_fYRot_TPS = 0.f;
 
-	m_fXRot_TPS = 0.f;
+	m_fXRot_TPS = XMConvertToRadians(12.f);		// 8주차: 0 이면 카메라가 탱크 원점 높이(지면 근처)라 조금만 울퉁불퉁해도 땅에 닿는다
 
 	m_Distance_FPS = 50.f;
 
@@ -339,20 +339,69 @@ void CCamera_Free::Tick_For_TPS(float fTimeDelta)
 	m_fXRot_TPS += m_GameInstance->Get_Mouse_YDelta() * 0.005f;
 	//m_Distance_TPS -= (float)m_GameInstance->Get_Mouse_Scroll() * 0.005f;
 
-	m_fXRot_TPS = max(-85.f, min(85.f, m_fXRot_TPS));
+	// 8주차 수정: 예전 클램프 ±85 는 '도'로 쓴 값인데 m_fXRot_TPS 는 라디안이라(Orbit_For_TPS 가 라디안으로 회전) 사실상 제한이 없었다
+	//   → 카메라가 땅 밑으로 내려가거나 머리 위로 넘어가 뒤집혔다. 아래 -20°(올려다보기) ~ 위 80°(내려다보기)
+	m_fXRot_TPS = max(XMConvertToRadians(-20.f), min(XMConvertToRadians(80.f), m_fXRot_TPS));
 
 	_float4x4 mat;
 	XMStoreFloat4x4(&mat, XMMatrixIdentity());
 
 	m_TransformCom->Set_WorldMatrix(mat);
 
-	_vector TankPos = m_TankTransform->Get_State(CTransform::STATE_POSITION);
+	// 8주차: 회전 중심을 탱크 원점(차체 아래쪽)이 아니라 포탑 위 2.5 m 로 올린다. 암이 차체 위에서 출발해야
+	//   카메라를 당겨도 차체 밑으로 들어가지 않는다 (스프링 암의 소켓 오프셋)
+	const float TPS_PIVOT_HEIGHT = 2.5f;
+	_vector TankPos = m_TankTransform->Get_State(CTransform::STATE_POSITION) + XMVectorSet(0.f, TPS_PIVOT_HEIGHT, 0.f, 0.f);
 	_vector myPos = XMVectorSet(0.f, 0.f, -m_Distance_TPS, 1.f);
 	myPos += TankPos;
 
 	m_TransformCom->Set_State(CTransform::STATE_POSITION, myPos);
 
 	m_TransformCom->Orbit_For_TPS(TankPos, m_fYRot_TPS, m_fXRot_TPS);
+
+	// 8주차: 스프링 암. 탱크 → 원하는 카메라 위치 선분을 따라 지형 높이를 샘플링해서 처음 막히는 곳 앞까지만 카메라를 둔다
+	//   막히면 바로 당기고(벽 뒤가 한 프레임도 안 보이게), 풀리면 천천히 늘린다(언덕을 지날 때 카메라가 튀지 않게)
+	//   예전에는 카메라가 언덕 뒤로 가면 지형 밑면(뒷면 컬링이라 투명)을 보거나 언덕에 가려 탱크가 안 보였다
+	if (m_Terrain)
+	{
+		const _vector vWanted = m_TransformCom->Get_State(CTransform::STATE_POSITION);
+		const _vector vArm = vWanted - TankPos;
+		const float fWanted = XMVectorGetX(XMVector3Length(vArm));
+		const _vector vDir = vArm / max(fWanted, 0.001f);
+
+		const float TPS_GROUND_MARGIN = 0.8f;	// 카메라가 지면에서 띄울 높이 (근평면이 땅을 자르지 않게)
+		const float TPS_MIN_ARM = 6.f;			// 이보다 가까이 당기지 않는다 (차체 길이 ~8 m, 차체 안으로 들어가지 않게)
+		const int   TPS_ARM_STEPS = 48;			// 20 m 암에서 약 0.4 m 간격
+
+		float fAllowed = fWanted;
+		for (int i = 1; i <= TPS_ARM_STEPS; ++i)
+		{
+			const float d = fWanted * static_cast<float>(i) / TPS_ARM_STEPS;
+			if (d < TPS_MIN_ARM)
+				continue;
+			const _vector p = TankPos + vDir * d;
+			const float fGround = m_Terrain->Get_Terrain_Heights(XMVectorGetX(p), XMVectorGetZ(p)) + TPS_GROUND_MARGIN;
+			if (XMVectorGetY(p) < fGround)
+			{
+				fAllowed = max(TPS_MIN_ARM, fWanted * static_cast<float>(i - 1) / TPS_ARM_STEPS);
+				break;
+			}
+		}
+
+		if (m_fArmLength_TPS < 0.f || fAllowed < m_fArmLength_TPS)
+			m_fArmLength_TPS = fAllowed;
+		else
+			m_fArmLength_TPS += (fAllowed - m_fArmLength_TPS) * min(1.f, fTimeDelta * 4.f);
+
+		// 최소 거리까지 당겨도 아직 땅 밑이면(급경사 바로 옆) 위로 올린다 (Place_Camera 와 같은 방식)
+		_vector vCam = TankPos + vDir * m_fArmLength_TPS;
+		const float fGround = m_Terrain->Get_Terrain_Heights(XMVectorGetX(vCam), XMVectorGetZ(vCam)) + TPS_GROUND_MARGIN;
+		if (XMVectorGetY(vCam) < fGround)
+			vCam = XMVectorSetY(vCam, fGround);
+
+		m_TransformCom->Set_State(CTransform::STATE_POSITION, XMVectorSetW(vCam, 1.f));
+		m_TransformCom->Look_At(TankPos);
+	}
 }
 
 void CCamera_Free::Tick_For_FPS(float fTimeDelta)
