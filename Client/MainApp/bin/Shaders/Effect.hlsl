@@ -48,6 +48,11 @@ float4 PS(VertexOut pin) : SV_Target
         discard;
 
     color.rgb = SRGBToLinear(color.rgb);
+
+    // 8주차 HDR: 불꽃(밝은 주황·노랑) 픽셀만 HDR 로 키워 Bloom 에 걸리게 한다. 연기(회색, r 과 b 가 비슷)는 그대로.
+    // 이펙트 텍스처에 발광 정보가 따로 없어서 색으로 고른다: 밝고(최대 채널) 따뜻한(r - b) 정도
+    float hot = smoothstep(0.25f, 0.7f, max(color.r, color.g)) * saturate((color.r - color.b) * 3.0f);
+    color.rgb *= lerp(1.0f, 4.0f, hot);
     
     return color;
 	

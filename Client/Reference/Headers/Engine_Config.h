@@ -99,7 +99,7 @@
       [0 ~ SwapChainBufferCount-1]  백버퍼
       [그 뒤 RTV_ENGINE_RESERVED 칸] 엔진 오프스크린 RT: HDR 씬, Bloom 핑퐁 ...
 ---------------------------------------------------------------------------*/
-#define SRV_ENGINE_RESERVED     24      // 7주차 연막 파임 텍스처로 16 → 24
+#define SRV_ENGINE_RESERVED     96      // 7주차 연막 파임 텍스처로 16 → 24, 8주차 Bloom 체인·SSAO·Hi-Z 로 24 → 96
 #define MAX_TEXTURE_COUNT       500
 #define SRV_HEAP_SIZE           (SRV_ENGINE_RESERVED + MAX_TEXTURE_COUNT)
 
@@ -119,6 +119,7 @@
 #define SRV_SLOT_SMOKE_RT       15      // 7주차 연막 레이마칭 결과 (절반 해상도 RT)
 #define SRV_SLOT_SMOKE_CARVE    16      // 7주차 연막 파임/밀림 Texture3D SRV (탱크가 지나간 자리, SmokeRS slot 10)
 #define SRV_SLOT_SMOKE_CARVE_UAV 17     //   같은 텍스처의 UAV (SmokeCarve.hlsl)
+#define SRV_SLOT_BLOOM_CHAIN    24      // 8주차 Compute Bloom 체인: 단계 i 마다 4칸 (Down SRV, Down UAV, Temp SRV, Temp UAV) → 24 ~ 47
 
 #define TRACK_MAP_SIZE          3072    // 바퀴 자국 맵 한 변 텍셀 (풀 눌림 맵과 같은 600m 를 덮는다 → 약 0.2m 텍셀)
 #define TRACK_MAP_FORMAT        DXGI_FORMAT_R16G16B16A16_FLOAT    // x 진하기, yz 탱크 진행 방향, w 찍은 시각(초)
@@ -144,12 +145,19 @@
 #define RTV_SLOT_GBUFFER0       3       // G-Buffer 4장 = 3,4,5,6
 #define RTV_SLOT_SMOKE          7       // 7주차 연막 레이마칭 결과 (절반 해상도)
 
-// Bloom bright pass 휘도 임계값 기본값. 지금 씬 조명은 거의 0~1 범위라 1.0 이면 남는 게 거의 없다
-// 실행 중 위/아래 화살표로 조절, B 키로 bright pass 결과 보기 (CRenderer)
-#define BLOOM_THRESHOLD_DEFAULT 0.8f
+// Bloom bright pass 임계값 기본값. 실행 중 위/아래 화살표로 조절, B 키로 bright pass 결과 보기 (CRenderer)
+// 2주차: 씬 조명이 거의 0~1 범위라 0.8 로 낮춰 뒀다 (그래도 남는 게 거의 없었음)
+// 8주차: 해 원반(Sky.hlsl)·불꽃·예광탄·폭발 점광원을 1 이 넘는 HDR 값으로 → 1.0 (보통 지형·하늘은 안 걸리고 빛나는 것만)
+#define BLOOM_THRESHOLD_DEFAULT 1.0f
 
 // 가우시안 블러 반복 횟수 (가로+세로 1회 = 1). 9탭을 반복하면 퍼지는 반경이 √N 배로 커진다
 #define BLOOM_BLUR_ITERATIONS   3
+
+// 8주차 Compute Bloom 체인 (F4 로 2주차 PS 방식과 바꿔 비교)
+//   절반 해상도부터 1/64 까지 6단계. 단계마다 13탭 다운샘플 → groupshared 가우시안 → 텐트 업샘플로 위 단계와 섞는다
+#define BLOOM_CHAIN_LEVELS      6
+#define BLOOM_KNEE_RATIO        0.5f    // 부드러운 임계값 폭 = 임계값 x 0.5
+#define BLOOM_SCATTER           0.7f    // 업샘플 때 작은 단계(넓게 번진 것) 비율. 클수록 넓고 은은하게
 
 // 합성/톤매핑 기본값 (실행 중 PageUp/PageDown = Bloom 강도, N = 톤매핑 모드 순환)
 #define BLOOM_INTENSITY_DEFAULT 0.6f

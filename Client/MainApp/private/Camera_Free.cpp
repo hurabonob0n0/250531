@@ -258,7 +258,7 @@ static const float CHARACTER_CAM_HEIGHT   = 1.6f;	// 발 기준 카메라 높이
 static const float CHARACTER_CAM_TARGET_Y = 2.3f;	// 발 기준 바라보는 높이. 머리(1.8)보다 위를 봐서 화면 가운데 조준선 UI 가 캐릭터를 가리지 않게
 
 /*  F8 : 렌더링 스크린샷용 고정 카메라. 0 끔 → 1 탱크 3/4 근접 → 2 탱크 뒤 높은 곳에서 앞쪽 점광원 영역 내려다보기
-	→ 3 탱크 오른쪽 옆에서 낮게 궤도 보기(README 궤도 GIF) → 0
+	→ 3 탱크 오른쪽 옆에서 낮게 궤도 보기(README 궤도 GIF) → 4 (8주차) 해 쪽을 보는 역광 구도(Bloom 스크린샷) → 0
 	탱크 월드 행렬에도 스케일이 있으므로 LOOK/RIGHT 는 수평으로 눌러 정규화한다. */
 static int   s_iShowcaseCam = 0;
 
@@ -289,7 +289,7 @@ void CCamera_Free::Tick_For_TPS(float fTimeDelta)
 	}
 	if (m_GameInstance->Key_Down(VK_F8))
 	{
-		s_iShowcaseCam = (s_iShowcaseCam + 1) % 4;
+		s_iShowcaseCam = (s_iShowcaseCam + 1) % 5;
 		s_bOrbitCharacter = false;
 	}
 
@@ -321,8 +321,17 @@ void CCamera_Free::Tick_For_TPS(float fTimeDelta)
 			Place_Camera(m_TransformCom, m_Terrain, vTank + vLook * 12.f + vRight * 9.f + vUp * 4.f, vTank + vUp * 1.5f, 2.f);
 		else if (s_iShowcaseCam == 2)	// 탱크 뒤 높은 곳에서 앞쪽(테스트 점광원 ±150 영역)을 내려다봄
 			Place_Camera(m_TransformCom, m_Terrain, vTank - vLook * 35.f + vUp * 28.f, vTank + vLook * 25.f, 5.f);
-		else							// 탱크 오른쪽 옆, 궤도 높이에서 차체를 따라감 → 궤도 링크·바퀴 움직임이 화면에 고정돼 보임
+		else if (s_iShowcaseCam == 3)	// 탱크 오른쪽 옆, 궤도 높이에서 차체를 따라감 → 궤도 링크·바퀴 움직임이 화면에 고정돼 보임
 			Place_Camera(m_TransformCom, m_Terrain, vTank + vRight * 9.f + vUp * 1.5f, vTank + vUp * 0.8f, 1.f);
+		else
+		{
+			// 8주차: 해 반대편에서 탱크 너머 해를 본다 (탱크가 역광 실루엣, 해는 화면 위쪽). 해 방향 = -빛 방향 (PassCBSetting 과 같은 값)
+			_vector vSun = XMVector3Normalize(XMVectorSet(-0.57735f, 0.57735f, -0.57735f, 0.f));
+			_vector vSunFlat = XMVector3Normalize(XMVectorSetY(vSun, 0.f));
+			_vector vCam = vTank - vSunFlat * 16.f + vUp * 2.5f;
+			_vector vAim = XMVector3Normalize(vSunFlat * cosf(XMConvertToRadians(17.f)) + vUp * sinf(XMConvertToRadians(17.f)));
+			Place_Camera(m_TransformCom, m_Terrain, vCam, vCam + vAim * 10.f, 1.5f);
+		}
 		return;
 	}
 

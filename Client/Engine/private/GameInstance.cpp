@@ -46,6 +46,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_RootSignatureMgr->Register("SmokeRS", CRootSignature::Create()->CreateSmokeRootSignature());			// 7주차 볼류메트릭 연막
 	m_RootSignatureMgr->Register("SmokeNoiseRS", CRootSignature::Create()->CreateSmokeNoiseRootSignature());	// 7주차 연막 노이즈 (compute, 한 번)
 	m_RootSignatureMgr->Register("SmokeCarveRS", CRootSignature::Create()->CreateSmokeCarveRootSignature());	// 7주차 탱크가 연막을 헤침 (compute, 매 프레임)
+	m_RootSignatureMgr->Register("BloomCSRS", CRootSignature::Create()->CreateBloomComputeRootSignature());	// 8주차 Compute Bloom 체인
 
 	//ShaderMgr
 	m_ShaderMgr = CShader_Mgr::Get_Instance();
@@ -134,6 +135,19 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_ShaderMgr->AddShader("SmokeCompositePS", CShader::ST_PS, L"../bin/Shaders1/Smoke.hlsl", compositeDefines);
 		m_ShaderMgr->AddShader("SmokeNoiseCS", CShader::ST_CS, L"../bin/Shaders1/SmokeNoise.hlsl", nullptr);
 		m_ShaderMgr->AddShader("SmokeCarveCS", CShader::ST_CS, L"../bin/Shaders1/SmokeCarve.hlsl", nullptr);
+	}
+	{
+		// 8주차 Compute Bloom 체인 (BloomCS.hlsl 한 파일, 매크로로 패스 선택)
+		static const D3D_SHADER_MACRO prefilterDefines[] = { { "PREFILTER", "1" }, { nullptr, nullptr } };
+		static const D3D_SHADER_MACRO downDefines[] = { { "DOWNSAMPLE", "1" }, { nullptr, nullptr } };
+		static const D3D_SHADER_MACRO blurHDefines[] = { { "BLUR_H", "1" }, { nullptr, nullptr } };
+		static const D3D_SHADER_MACRO blurVDefines[] = { { "BLUR_V", "1" }, { nullptr, nullptr } };
+		static const D3D_SHADER_MACRO upDefines[] = { { "UPSAMPLE", "1" }, { nullptr, nullptr } };
+		m_ShaderMgr->AddShader("BloomPrefilterCS", CShader::ST_CS, L"../bin/Shaders1/BloomCS.hlsl", prefilterDefines);
+		m_ShaderMgr->AddShader("BloomDownCS", CShader::ST_CS, L"../bin/Shaders1/BloomCS.hlsl", downDefines);
+		m_ShaderMgr->AddShader("BloomBlurHCS", CShader::ST_CS, L"../bin/Shaders1/BloomCS.hlsl", blurHDefines);
+		m_ShaderMgr->AddShader("BloomBlurVCS", CShader::ST_CS, L"../bin/Shaders1/BloomCS.hlsl", blurVDefines);
+		m_ShaderMgr->AddShader("BloomUpCS", CShader::ST_CS, L"../bin/Shaders1/BloomCS.hlsl", upDefines);
 	}
 
 	//PSOMgr
@@ -491,6 +505,13 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 			m_RootSignatureMgr->Get("SmokeNoiseRS"), m_ShaderMgr->GetShaderObj("SmokeNoiseCS")));
 		m_PSOMgr->AddPSO("SmokeCarvePSO", CPSO::Create()->Create_ComputePSO(
 			m_RootSignatureMgr->Get("SmokeCarveRS"), m_ShaderMgr->GetShaderObj("SmokeCarveCS")));
+	}
+	{
+		// 8주차 Compute Bloom 체인
+		const char* names[5][2] = { { "BloomPrefilterPSO", "BloomPrefilterCS" }, { "BloomDownPSO", "BloomDownCS" },
+			{ "BloomBlurHPSO", "BloomBlurHCS" }, { "BloomBlurVPSO", "BloomBlurVCS" }, { "BloomUpPSO", "BloomUpCS" } };
+		for (auto& n : names)
+			m_PSOMgr->AddPSO(n[0], CPSO::Create()->Create_ComputePSO(m_RootSignatureMgr->Get("BloomCSRS"), m_ShaderMgr->GetShaderObj(n[1])));
 	}
 
 	//Renderer

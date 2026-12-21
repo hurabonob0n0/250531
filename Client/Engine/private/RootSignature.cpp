@@ -455,6 +455,40 @@ CRootSignature* CRootSignature::CreateTrampleRootSignature()
 	return this;
 }
 
+// 8주차 Compute Bloom 체인 (BloomCS.hlsl). 패스마다 입력/출력 텍스처만 바꿔 끼운다
+//   테이블을 1칸씩 따로 둔 이유: 엔진 칸 배치(단계마다 Down SRV, Down UAV, Temp SRV, Temp UAV)가 패스의 입력·출력 순서와 달라서
+CRootSignature* CRootSignature::CreateBloomComputeRootSignature()
+{
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 0, D3D12_SHADER_VISIBILITY_ALL, 8);	// slot 0: b0 입력 텍셀 크기, 출력 크기, 임계값, knee, scatter
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, 0, 1, D3D12_SHADER_VISIBILITY_ALL);		// slot 1: t0 입력
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 1, D3D12_SHADER_VISIBILITY_ALL);		// slot 2: t1 두 번째 입력 (업샘플: 작은 단계)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 0, 0, 1, D3D12_SHADER_VISIBILITY_ALL);		// slot 3: u0 출력
+
+	auto staticSamplers = GetStaticSamplers();	// s3 선형 클램프 (다운/업샘플)
+
+	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
+	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());
+	rootSignatureDesc.pParameters		= mParams.data();
+	rootSignatureDesc.NumStaticSamplers = static_cast<UINT>(staticSamplers.size());
+	rootSignatureDesc.pStaticSamplers	= staticSamplers.data();
+	rootSignatureDesc.Flags				= D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+	ID3DBlob* signatureBlob = nullptr;
+	ID3DBlob* errBlob = nullptr;
+	HRESULT hr = D3D12SerializeRootSignature(&rootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signatureBlob, &errBlob);
+	if (errBlob)
+		OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
+	if (SUCCEEDED(hr))
+		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
+	else
+		MSG_BOX("Failed to Serialize : BloomCompute RootSignature");
+
+	Safe_Release(signatureBlob);
+	Safe_Release(errBlob);
+
+	return this;
+}
+
 CRootSignature* CRootSignature::Create()
 {
 	CRootSignature* pInstance = new CRootSignature;

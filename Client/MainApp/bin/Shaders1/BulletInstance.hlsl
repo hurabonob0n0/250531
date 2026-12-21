@@ -55,27 +55,28 @@ VertexOut VS(VertexIn vin, uint instanceID : SV_InstanceID)
 float4 PS(VertexOut pin) : SV_Target
 {
 	// Fetch the material data.
-	// 1. ±âº» ÃÑ¾Ë »ö»ó Á¤ÀÇ
-    float4 finalColor = float4(1.0f, 0.2f, 0.1f, 1.0f); // ¿¹: ¹àÀº ÁÖÈ²»ö
+	// 1. ê¸°ë³¸ ì´ì•Œ ìƒ‰ìƒ ì •ì˜
+    float4 finalColor = float4(1.0f, 0.2f, 0.1f, 1.0f); // ì˜ˆ: ë°ì€ ì£¼í™©ìƒ‰
 
-    //// 2. ¿ø±âµÕ È¿°ú¸¦ À§ÇÑ ¾ËÆÄ °è»ê
-    //// ·ÎÄÃ ÁÂÇ¥ÀÇ Áß½É(ZÃà)À¸·ÎºÎÅÍÀÇ °Å¸® °è»ê (X, Y Æò¸é)
+    //// 2. ì›ê¸°ë‘¥ íš¨ê³¼ë¥¼ ìœ„í•œ ì•ŒíŒŒ ê³„ì‚°
+    //// ë¡œì»¬ ì¢Œí‘œì˜ ì¤‘ì‹¬(Zì¶•)ìœ¼ë¡œë¶€í„°ì˜ ê±°ë¦¬ ê³„ì‚° (X, Y í‰ë©´)
     //float distFromCenter = length(pin.PosL.xy);
 
-    //// °Å¸®°¡ 0.5(Á¤À°¸éÃ¼ °¡ÀåÀÚ¸®)¿¡ °¡±î¿öÁú¼ö·Ï ¾ËÆÄ °ªÀÌ 0¿¡ °¡±î¿öÁü
-    //// smoothstepÀ» »ç¿ëÇÏ¸é °æ°è°¡ ´õ ºÎµå·¯¿öÁü
-    //// 0.3±îÁö´Â ºÒÅõ¸í, 0.5¿¡¼­ ¿ÏÀü Åõ¸í
+    //// ê±°ë¦¬ê°€ 0.5(ì •ìœ¡ë©´ì²´ ê°€ì¥ìë¦¬)ì— ê°€ê¹Œì›Œì§ˆìˆ˜ë¡ ì•ŒíŒŒ ê°’ì´ 0ì— ê°€ê¹Œì›Œì§
+    //// smoothstepì„ ì‚¬ìš©í•˜ë©´ ê²½ê³„ê°€ ë” ë¶€ë“œëŸ¬ì›Œì§
+    //// 0.3ê¹Œì§€ëŠ” ë¶ˆíˆ¬ëª…, 0.5ì—ì„œ ì™„ì „ íˆ¬ëª…
     //float cylinderAlpha = 1.0 - distFromCenter / 0.5f;
 
-    //// 3. ½Ã°£¿¡ µû¸¥ ÆäÀÌµå¾Æ¿ô ¾ËÆÄ °è»ê
-    float maxAge = 1.f; // ±ËÀûÀÌ »ç¶óÁö±â ½ÃÀÛÇÏ´Â ÃÖ´ë ½Ã°£ (2ÃÊ)
+    //// 3. ì‹œê°„ì— ë”°ë¥¸ í˜ì´ë“œì•„ì›ƒ ì•ŒíŒŒ ê³„ì‚°
+    float maxAge = 1.f; // ê¶¤ì ì´ ì‚¬ë¼ì§€ê¸° ì‹œì‘í•˜ëŠ” ìµœëŒ€ ì‹œê°„ (2ì´ˆ)
     float timeAlpha = 1.0 - saturate(pin.age / maxAge);
 
-    // 4. ÃÖÁ¾ ¾ËÆÄ °ª °è»ê (µÎ ¾ËÆÄ °ªÀ» °öÇÔ)
+    // 4. ìµœì¢… ì•ŒíŒŒ ê°’ ê³„ì‚° (ë‘ ì•ŒíŒŒ ê°’ì„ ê³±í•¨)
     finalColor.a = /*cylinderAlpha; //*/timeAlpha;
 
     // the color above was picked on screen (sRGB) -> linear, since this now blends into the linear HDR RT
     finalColor.rgb = SRGBToLinear(finalColor.rgb);
+    finalColor.rgb *= 6.0f;     // 8ì£¼ì°¨ HDR: ì˜ˆê´‘íƒ„ ê¶¤ì ì€ ìŠ¤ìŠ¤ë¡œ ë¹›ë‚˜ëŠ” ê²ƒ â†’ 1 ì„ ë„˜ê²¨ Bloom ì— ê±¸ë¦¬ê²Œ
 
     return finalColor;
 

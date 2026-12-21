@@ -218,7 +218,7 @@ private:
 	/* 8주차: GPU 타이머 (D3D12 타임스탬프 쿼리). 패스 경계에서 EndQuery → Present 직전 ResolveQueryData → 읽기 전용 버퍼.
 	   같은 프레임 리소스 칸을 다시 쓸 때(펜스 대기 뒤) 그 칸에 남은 3프레임 전 결과를 읽는다 → GPU 를 기다리지 않는다 */
 public:
-	enum GPU_TIMER { GT_FRAME, GT_COMPUTE, GT_SHADOW, GT_SCENE, GT_LIGHTING, GT_SSAO, GT_SMOKE, GT_TRANSPARENT, GT_POST, GT_UI, GT_END };
+	enum GPU_TIMER { GT_FRAME, GT_COMPUTE, GT_SHADOW, GT_SCENE, GT_LIGHTING, GT_SSAO, GT_SMOKE, GT_TRANSPARENT, GT_POST, GT_BLOOM, GT_UI, GT_END };
 private:
 	ID3D12QueryHeap*			m_TimestampHeap = nullptr;			// TIMESTAMP 쿼리 (프레임 칸 3 x 타이머 x 2)
 	ID3D12Resource*				m_TimestampReadback = nullptr;		// READBACK 힙, 같은 배치 (UINT64)
@@ -230,6 +230,22 @@ private:
 	double						m_GpuTimerSumMs[GT_END] = {};
 	_uint						m_GpuTimerSamples = 0;
 	double						m_GpuTimerAvgMs[GT_END] = {};		// 상태 콘솔이 0.25초마다 평균을 낸다
+
+	/* 8주차: Compute Bloom 체인. 단계마다 Down(다운샘플 → 블러 결과) / Temp(가로 블러 임시 → 업샘플 누적) 텍스처 2장.
+	   단계마다 따로 만든 텍스처라 상태 전환을 텍스처 단위로 한다 (밉 하나짜리 리소스 → 서브리소스 배리어가 필요 없다) */
+	struct BLOOM_TEX
+	{
+		ID3D12Resource*			Res = nullptr;
+		D3D12_RESOURCE_STATES	State = D3D12_RESOURCE_STATE_COMMON;
+		UINT					Width = 0, Height = 0;
+	};
+	BLOOM_TEX					m_BloomDown[BLOOM_CHAIN_LEVELS];
+	BLOOM_TEX					m_BloomTemp[BLOOM_CHAIN_LEVELS];
+	UINT						m_BloomChainW = 0, m_BloomChainH = 0;	// 만들 때 기준 전체 해상도
+	bool Create_BloomChain(UINT fullW, UINT fullH);
+	void Release_BloomChain();
+	// HDR RT(PIXEL|NON_PIXEL 읽기 상태) → 최종 Bloom SRV. B 키 보기 1 이면 prefilter 결과만
+	D3D12_GPU_DESCRIPTOR_HANDLE Render_BloomCS(class CRenderTarget* pHDR, bool prefilterOnly);
 
 	void Create_GpuTimers();
 	void Read_GpuTimers();			// Render() 시작: 이 칸에 남은 결과 읽기 (펜스 대기가 끝난 칸이라 GPU 가 다 썼다)

@@ -13,8 +13,10 @@ static int DebugMode = 0;
 //   B             : 화면 보기 순환 0 = 최종 씬, 1 = bright pass 결과(블러 안 함), 2 = 블러까지 끝난 Bloom
 //   PageUp/PageDown : Bloom 강도 ±0.1 (0 이면 Bloom 끔 → on/off 비교 스크린샷용)
 //   N             : 톤매핑 모드 순환 0 없음(saturate), 1 Reinhard, 2 ACES
+//   F4            : Bloom 방식 0 = 2주차 PS (절반 해상도 블러 3회), 1 = 8주차 Compute 다운샘플 체인
 static float BloomThreshold = BLOOM_THRESHOLD_DEFAULT;
 static int   BloomDebugView = 0;
+static int   BloomMethod    = 1;
 static float BloomIntensity = BLOOM_INTENSITY_DEFAULT;
 static int   TonemapMode    = TONEMAP_MODE_DEFAULT;
 
@@ -927,54 +929,66 @@ void CRenderer::Render()
     BeginGpuEvent(m_CommandList, L"PostProcess (Bloom + Tonemap)");
     Begin_GpuTimer(GT_POST);
 
-    // 2) HDR RT 를 다 그렸으니 셰이더가 읽을 수 있는 상태로 (RENDER_TARGET → PIXEL_SHADER_RESOURCE)
-    pHDR->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-
-    // 2-1) Bloom bright pass: HDR(전체 해상도) → Bloom A(절반 해상도), 임계값 넘는 밝기만
-    //      PostProcessRS 로 바꾸면 DefaultRS 바인딩은 무효가 된다 (UI 앞에서 다시 건다)
-    CRenderTarget* pBloomA = m_GameInstance->m_BloomTarget[0];
-    pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    pBloomA->Bind_as_Output(m_CommandList);     // 뷰포트/시저 = 절반 해상도, DSV 없음
-    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BrightPassPSO"));
-    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("PostProcessRS"));
-    m_CommandList->SetGraphicsRootDescriptorTable(0, pHDR->Get_SRV());
-    const float brightParams[4] = { BloomThreshold, 0.f, 0.f, 0.f };
-    m_CommandList->SetGraphicsRoot32BitConstants(1, 4, brightParams, 0);
-    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    m_CommandList->DrawInstanced(3, 1, 0, 0);    // 화면 전체를 덮으므로 Clear 불필요
-    pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-
-    // 2-2) 분리형 가우시안 핑퐁: 가로 A → B, 세로 B → A. 최종 Bloom 은 A 에 남는다
-    //      읽는 RT 는 PIXEL_SHADER_RESOURCE, 쓰는 RT 는 RENDER_TARGET. 같은 RT 를 읽으면서 쓸 수는 없어서 2장이 필요
-    //      B 키 보기 1(bright pass 결과)에서는 블러를 건너뛴다
-    CRenderTarget* pBloomB = m_GameInstance->m_BloomTarget[1];
-    if (BloomDebugView != 1)
+    // 2) HDR RT 를 다 그렸으니 셰이더가 읽을 수 있는 상태로
+    //    8주차: Compute Bloom 이 읽으니 PIXEL 과 NON_PIXEL 읽기 상태를 같이 (합성 PS 도 그대로 읽는다)
+    Begin_GpuTimer(GT_BLOOM);
+    D3D12_GPU_DESCRIPTOR_HANDLE bloomSrv{};
+    if (BloomMethod == 1)
     {
-        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BlurPSO"));   // RS 는 PostProcessRS 그대로
-        const float texelW = 1.0f / static_cast<float>(pBloomA->Get_Width());
-        const float texelH = 1.0f / static_cast<float>(pBloomA->Get_Height());
-
-        for (int i = 0; i < BLOOM_BLUR_ITERATIONS; ++i)
-        {
-            // 가로: A 읽기 → B 쓰기
-            pBloomB->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
-            pBloomB->Bind_as_Output(m_CommandList);
-            m_CommandList->SetGraphicsRootDescriptorTable(0, pBloomA->Get_SRV());
-            const float horizontal[4] = { texelW, 0.f, 0.f, 0.f };
-            m_CommandList->SetGraphicsRoot32BitConstants(1, 4, horizontal, 0);
-            m_CommandList->DrawInstanced(3, 1, 0, 0);
-            pBloomB->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-
-            // 세로: B 읽기 → A 쓰기
-            pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
-            pBloomA->Bind_as_Output(m_CommandList);
-            m_CommandList->SetGraphicsRootDescriptorTable(0, pBloomB->Get_SRV());
-            const float vertical[4] = { 0.f, texelH, 0.f, 0.f };
-            m_CommandList->SetGraphicsRoot32BitConstants(1, 4, vertical, 0);
-            m_CommandList->DrawInstanced(3, 1, 0, 0);
-            pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        }
+        pHDR->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        bloomSrv = Render_BloomCS(pHDR, BloomDebugView == 1);
     }
+    else
+    {
+        pHDR->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        // 2-1) Bloom bright pass: HDR(전체 해상도) → Bloom A(절반 해상도), 임계값 넘는 밝기만
+        //      PostProcessRS 로 바꾸면 DefaultRS 바인딩은 무효가 된다 (UI 앞에서 다시 건다)
+        CRenderTarget* pBloomA = m_GameInstance->m_BloomTarget[0];
+        pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        pBloomA->Bind_as_Output(m_CommandList);     // 뷰포트/시저 = 절반 해상도, DSV 없음
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BrightPassPSO"));
+        m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("PostProcessRS"));
+        m_CommandList->SetGraphicsRootDescriptorTable(0, pHDR->Get_SRV());
+        const float brightParams[4] = { BloomThreshold, 0.f, 0.f, 0.f };
+        m_CommandList->SetGraphicsRoot32BitConstants(1, 4, brightParams, 0);
+        m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        m_CommandList->DrawInstanced(3, 1, 0, 0);    // 화면 전체를 덮으므로 Clear 불필요
+        pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+        // 2-2) 분리형 가우시안 핑퐁: 가로 A → B, 세로 B → A. 최종 Bloom 은 A 에 남는다
+        //      읽는 RT 는 PIXEL_SHADER_RESOURCE, 쓰는 RT 는 RENDER_TARGET. 같은 RT 를 읽으면서 쓸 수는 없어서 2장이 필요
+        //      B 키 보기 1(bright pass 결과)에서는 블러를 건너뛴다
+        CRenderTarget* pBloomB = m_GameInstance->m_BloomTarget[1];
+        if (BloomDebugView != 1)
+        {
+            m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BlurPSO"));   // RS 는 PostProcessRS 그대로
+            const float texelW = 1.0f / static_cast<float>(pBloomA->Get_Width());
+            const float texelH = 1.0f / static_cast<float>(pBloomA->Get_Height());
+
+            for (int i = 0; i < BLOOM_BLUR_ITERATIONS; ++i)
+            {
+                // 가로: A 읽기 → B 쓰기
+                pBloomB->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                pBloomB->Bind_as_Output(m_CommandList);
+                m_CommandList->SetGraphicsRootDescriptorTable(0, pBloomA->Get_SRV());
+                const float horizontal[4] = { texelW, 0.f, 0.f, 0.f };
+                m_CommandList->SetGraphicsRoot32BitConstants(1, 4, horizontal, 0);
+                m_CommandList->DrawInstanced(3, 1, 0, 0);
+                pBloomB->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+                // 세로: B 읽기 → A 쓰기
+                pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                pBloomA->Bind_as_Output(m_CommandList);
+                m_CommandList->SetGraphicsRootDescriptorTable(0, pBloomB->Get_SRV());
+                const float vertical[4] = { 0.f, texelH, 0.f, 0.f };
+                m_CommandList->SetGraphicsRoot32BitConstants(1, 4, vertical, 0);
+                m_CommandList->DrawInstanced(3, 1, 0, 0);
+                pBloomA->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            }
+        }
+        bloomSrv = pBloomA->Get_SRV();
+    }
+    End_GpuTimer(GT_BLOOM);
 
     // 3) 백버퍼로 전환 (PRESENT → RENDER_TARGET, 클리어, 백버퍼 + 메인 DSV 바인딩)
     //    복사 패스가 화면 전체를 덮으므로 백버퍼 클리어는 사실상 필요 없지만 기존 함수를 그대로 쓴다
@@ -986,7 +1000,7 @@ void CRenderer::Render()
     //    Set_BackBuffer_and_DSV 가 뷰포트를 화면 크기로 되돌려 둔 상태
     m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("PostProcessRS"));
     m_CommandList->SetGraphicsRootDescriptorTable(0, pHDR->Get_SRV());       // t0 씬
-    m_CommandList->SetGraphicsRootDescriptorTable(2, pBloomA->Get_SRV());    // t1 Bloom (절반 해상도, 선형 샘플로 늘림)
+    m_CommandList->SetGraphicsRootDescriptorTable(2, bloomSrv);    // t1 Bloom (절반 해상도, 선형 샘플로 늘림)
     m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
     if (BloomDebugView == 0)
@@ -997,9 +1011,9 @@ void CRenderer::Render()
     }
     else
     {
-        // B 키 디버그 보기: Bloom A 를 톤매핑 없이 그대로 화면 크기로 늘려 그린다
+        // B 키 디버그 보기: Bloom 결과를 톤매핑 없이 그대로 화면 크기로 늘려 그린다
         m_CommandList->SetPipelineState(m_GameInstance->GetPSO("CopyToBackBufferPSO"));
-        m_CommandList->SetGraphicsRootDescriptorTable(0, pBloomA->Get_SRV());
+        m_CommandList->SetGraphicsRootDescriptorTable(0, bloomSrv);
     }
     m_CommandList->DrawInstanced(3, 1, 0, 0);
     End_GpuTimer(GT_POST);
@@ -1159,6 +1173,11 @@ void CRenderer::Handle_DebugKeys()
 
     if (m_GameInstance->Key_Down('B'))
         BloomDebugView = (BloomDebugView + 1) % 3;
+    if (m_GameInstance->Key_Down(VK_F4))
+    {
+        BloomMethod = (BloomMethod + 1) % 2;
+        OutputDebugStringW(BloomMethod ? L"[Bloom] compute chain\n" : L"[Bloom] pixel shader (week 2)\n");
+    }
     if (m_GameInstance->Key_Down(VK_UP) || m_GameInstance->Key_Down(VK_DOWN))
     {
         BloomThreshold += m_GameInstance->Key_Down(VK_UP) ? 0.05f : -0.05f;
@@ -1499,6 +1518,9 @@ void CRenderer::Update_StatusConsole()
     swprintf_s(lines[n++], L" 톤매핑          [N]          : %s", tonemapNames[TonemapMode]);
     swprintf_s(lines[n++], L" 화면 보기       [오른쪽]     : %s", debugNames[DebugMode]);
     swprintf_s(lines[n++], L" Bloom 보기      [B]          : %s", bloomViewNames[BloomDebugView]);
+    swprintf_s(lines[n++], L" Bloom 방식      [F4]         : %s", BloomMethod
+        ? L"Compute 다운샘플 체인 (6단계: 13탭 다운 → groupshared 가우시안 → 텐트 업)"
+        : L"PS 절반 해상도 가우시안 x3 (2주차)");
     swprintf_s(lines[n++], L" G-Buffer 썸네일 [H]          : %s", ShowGBufferThumbnails ? (RenderPath != RP_FORWARD ? L"켬 (알베도 | 노멀 | 광택 | 발광 | 깊이)" : L"켬 (Forward 에서는 안 보임)") : L"끔");
     swprintf_s(lines[n++], L" GPU 컬링        [C]          : %s  (검사 그림자 %u + 메인 %u 인스턴스, 간접 인자 %u개)", GpuCulling ? L"켬" : L"끔 (전부 그림)", s_LastCullCount[0], s_LastCullCount[1], s_LastArgCount);
     swprintf_s(lines[n++], L" 정적 (GPU 상주)              : %zu개 등록, 검사 그림자 %u + 메인 %u, 인자 %u개  (풀 눌림 맵 %u x %u)",
@@ -1527,8 +1549,8 @@ void CRenderer::Update_StatusConsole()
         const double* g = m_GpuTimerAvgMs;
         swprintf_s(lines[n++], L" [GPU ms] 전체 %.2f = 컴퓨트 %.2f | 그림자 %.2f | 씬 %.2f | 라이팅 %.2f | SSAO %.2f",
             g[GT_FRAME], g[GT_COMPUTE], g[GT_SHADOW], g[GT_SCENE], g[GT_LIGHTING], g[GT_SSAO]);
-        swprintf_s(lines[n++], L"          스카이·반투명 %.2f (연기 %.2f 포함) | 후처리 %.2f | 썸네일·UI %.2f",
-            g[GT_TRANSPARENT], g[GT_SMOKE], g[GT_POST], g[GT_UI]);
+        swprintf_s(lines[n++], L"          스카이·반투명 %.2f (연기 %.2f 포함) | 후처리 %.2f (Bloom %.2f) | 썸네일·UI %.2f",
+            g[GT_TRANSPARENT], g[GT_SMOKE], g[GT_POST], g[GT_BLOOM], g[GT_UI]);
     }
 
     std::vector<std::wstring> allLines(lines, lines + n);
@@ -1589,6 +1611,166 @@ void CRenderer::Mark_FrameCpuStart()
         QueryPerformanceFrequency(&s_QpcFreq);
     QueryPerformanceCounter(&s_FrameCpuStart);
 }
+
+#pragma region BloomCS
+// 8주차 Compute Bloom 체인 텍스처. 단계 0 = 절반 해상도, 단계마다 반씩 (1920x1080 → 960x540 ... 30x17)
+// 단계 i 의 엔진 SRV 칸 4개: SRV_SLOT_BLOOM_CHAIN + i*4 + (0 Down SRV, 1 Down UAV, 2 Temp SRV, 3 Temp UAV)
+bool CRenderer::Create_BloomChain(UINT fullW, UINT fullH)
+{
+    if (m_BloomDown[0].Res != nullptr)
+        m_GameInstance->Flush_CommandQueue();   // 해상도가 바뀐 경우: 앞 프레임들이 아직 옛 텍스처를 읽고 있을 수 있다
+    Release_BloomChain();
+
+    const CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT);
+    // 쉬는 상태 = PIXEL + NON_PIXEL 읽기. Compute 가 읽고 합성 PS 도 읽는다. 쓸 때만 UNORDERED_ACCESS 로
+    const D3D12_RESOURCE_STATES readState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    UINT w = max(1u, (fullW + 1) / 2), h = max(1u, (fullH + 1) / 2);
+    for (int i = 0; i < BLOOM_CHAIN_LEVELS; ++i)
+    {
+        BLOOM_TEX* pair[2] = { &m_BloomDown[i], &m_BloomTemp[i] };
+        for (int k = 0; k < 2; ++k)
+        {
+            const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Tex2D(HDR_FORMAT, w, h, 1, 1, 1, 0,
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            if (FAILED(m_Device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, readState,
+                nullptr, IID_PPV_ARGS(&pair[k]->Res))))
+            {
+                MSG_BOX("Failed to Create : Bloom chain texture");
+                Release_BloomChain();
+                return false;
+            }
+            pair[k]->State = readState;
+            pair[k]->Width = w;
+            pair[k]->Height = h;
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+            srv.Format = HDR_FORMAT;
+            srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srv.Texture2D.MipLevels = 1;
+            m_Device->CreateShaderResourceView(pair[k]->Res, &srv,
+                m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_BLOOM_CHAIN + i * 4 + k * 2));
+
+            D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+            uav.Format = HDR_FORMAT;
+            uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+            m_Device->CreateUnorderedAccessView(pair[k]->Res, nullptr, &uav,
+                m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_BLOOM_CHAIN + i * 4 + k * 2 + 1));
+        }
+        w = max(1u, (w + 1) / 2);
+        h = max(1u, (h + 1) / 2);
+    }
+    m_BloomChainW = fullW;
+    m_BloomChainH = fullH;
+    return true;
+}
+
+void CRenderer::Release_BloomChain()
+{
+    for (int i = 0; i < BLOOM_CHAIN_LEVELS; ++i)
+    {
+        Safe_Release(m_BloomDown[i].Res);
+        Safe_Release(m_BloomTemp[i].Res);
+        m_BloomDown[i] = BLOOM_TEX{};
+        m_BloomTemp[i] = BLOOM_TEX{};
+    }
+    m_BloomChainW = m_BloomChainH = 0;
+}
+
+// Compute Bloom: prefilter → 다운샘플 5번 → 단계마다 가로/세로 블러 → 작은 단계부터 업샘플하며 섞기.
+// 배리어는 모아 두었다가 Dispatch 직전에 한 번에 (앞 패스 출력 UAV→읽기 + 이번 출력 읽기→UAV 가 한 호출로)
+D3D12_GPU_DESCRIPTOR_HANDLE CRenderer::Render_BloomCS(CRenderTarget* pHDR, bool prefilterOnly)
+{
+    if (m_BloomChainW != pHDR->Get_Width() || m_BloomChainH != pHDR->Get_Height())
+    {
+        if (!Create_BloomChain(pHDR->Get_Width(), pHDR->Get_Height()))
+            return m_GameInstance->Get_TextureGpuHandle(0);
+    }
+
+    CScopedGpuEvent gpuEvent(m_CommandList, L"Bloom (Compute chain)");
+    const D3D12_RESOURCE_STATES readState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    auto srvOf = [&](int level, bool temp) { return m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_BLOOM_CHAIN + level * 4 + (temp ? 2 : 0)); };
+    auto uavOf = [&](int level, bool temp) { return m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_BLOOM_CHAIN + level * 4 + (temp ? 3 : 1)); };
+
+    D3D12_RESOURCE_BARRIER barriers[4];
+    UINT barrierCount = 0;
+    auto toState = [&](BLOOM_TEX& t, D3D12_RESOURCE_STATES s)
+    {
+        if (t.State == s)
+            return;
+        barriers[barrierCount++] = CD3DX12_RESOURCE_BARRIER::Transition(t.Res, t.State, s);
+        t.State = s;
+    };
+    BLOOM_TEX* pLastOut = nullptr;
+    // 패스 하나: 앞 패스 출력은 읽기로, 이번 출력은 UAV 로 바꾸고(배리어 한 번) 상수·테이블을 건 뒤 Dispatch
+    auto run = [&](const char* pso, D3D12_GPU_DESCRIPTOR_HANDLE in0, D3D12_GPU_DESCRIPTOR_HANDLE in1, BLOOM_TEX& out,
+        D3D12_GPU_DESCRIPTOR_HANDLE outUav, float inW, float inH, UINT groupsX, UINT groupsY)
+    {
+        if (pLastOut != nullptr)
+            toState(*pLastOut, readState);
+        toState(out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        if (barrierCount > 0)
+            m_CommandList->ResourceBarrier(barrierCount, barriers);
+        barrierCount = 0;
+
+        const float consts[8] = { 1.f / inW, 1.f / inH, static_cast<float>(out.Width), static_cast<float>(out.Height),
+            BloomThreshold, max(BloomThreshold * BLOOM_KNEE_RATIO, 1e-3f), BLOOM_SCATTER, 0.f };
+        m_CommandList->SetPipelineState(m_GameInstance->GetPSO(pso));
+        m_CommandList->SetComputeRoot32BitConstants(0, 8, consts, 0);
+        m_CommandList->SetComputeRootDescriptorTable(1, in0);
+        m_CommandList->SetComputeRootDescriptorTable(2, in1);   // 안 쓰는 패스도 비워 두지 않는다 (디버그 레이어: 루트 인자 전부 설정)
+        m_CommandList->SetComputeRootDescriptorTable(3, outUav);
+        m_CommandList->Dispatch(groupsX, groupsY, 1);
+        pLastOut = &out;
+    };
+    auto groups8 = [](UINT n) { return (n + 7) / 8; };
+
+    m_CommandList->SetComputeRootSignature(m_GameInstance->GetRootSignature("BloomCSRS"));
+
+    // 1) prefilter: HDR(전체) → Down[0](절반). 13탭 + Karis 평균 + 부드러운 임계값
+    run("BloomPrefilterPSO", pHDR->Get_SRV(), pHDR->Get_SRV(), m_BloomDown[0], uavOf(0, false),
+        static_cast<float>(pHDR->Get_Width()), static_cast<float>(pHDR->Get_Height()),
+        groups8(m_BloomDown[0].Width), groups8(m_BloomDown[0].Height));
+
+    D3D12_GPU_DESCRIPTOR_HANDLE result = srvOf(0, false);
+    if (!prefilterOnly)
+    {
+        // 2) 다운샘플 체인: Down[i] → Down[i+1]
+        for (int i = 0; i + 1 < BLOOM_CHAIN_LEVELS; ++i)
+            run("BloomDownPSO", srvOf(i, false), srvOf(i, false), m_BloomDown[i + 1], uavOf(i + 1, false),
+                static_cast<float>(m_BloomDown[i].Width), static_cast<float>(m_BloomDown[i].Height),
+                groups8(m_BloomDown[i + 1].Width), groups8(m_BloomDown[i + 1].Height));
+
+        // 3) 단계마다 가로(Down → Temp) / 세로(Temp → Down). 그룹 = 한 줄(열) 256 픽셀
+        for (int i = 0; i < BLOOM_CHAIN_LEVELS; ++i)
+        {
+            BLOOM_TEX& d = m_BloomDown[i];
+            run("BloomBlurHPSO", srvOf(i, false), srvOf(i, false), m_BloomTemp[i], uavOf(i, true),
+                static_cast<float>(d.Width), static_cast<float>(d.Height), (d.Width + 255) / 256, d.Height);
+            run("BloomBlurVPSO", srvOf(i, true), srvOf(i, true), d, uavOf(i, false),
+                static_cast<float>(d.Width), static_cast<float>(d.Height), d.Width, (d.Height + 255) / 256);
+        }
+
+        // 4) 업샘플: 가장 작은 단계부터 위로. Temp[i] = lerp(Down[i], 텐트(작은 단계), scatter)
+        for (int i = BLOOM_CHAIN_LEVELS - 2; i >= 0; --i)
+        {
+            const bool smallestBelow = (i == BLOOM_CHAIN_LEVELS - 2);
+            const BLOOM_TEX& lower = smallestBelow ? m_BloomDown[i + 1] : m_BloomTemp[i + 1];
+            run("BloomUpPSO", srvOf(i, false), srvOf(i + 1, !smallestBelow), m_BloomTemp[i], uavOf(i, true),
+                static_cast<float>(lower.Width), static_cast<float>(lower.Height),
+                groups8(m_BloomTemp[i].Width), groups8(m_BloomTemp[i].Height));
+        }
+        result = srvOf(0, true);
+    }
+
+    // 마지막 출력도 읽기 상태로 (합성 PS 가 읽는다)
+    if (pLastOut != nullptr)
+        toState(*pLastOut, readState);
+    if (barrierCount > 0)
+        m_CommandList->ResourceBarrier(barrierCount, barriers);
+    return result;
+}
+#pragma endregion
 
 #pragma region GpuTimer
 /*----------------------------------------------------------------------------
@@ -2556,6 +2738,7 @@ void CRenderer::Free()
     Safe_Release(m_TrackMarkTex);
     Release_Smoke();
     Safe_Release(m_InstancedCmdSignature);
+    Release_BloomChain();
     Safe_Release(m_TimestampReadback);
     Safe_Release(m_TimestampHeap);
     __super::Free();
