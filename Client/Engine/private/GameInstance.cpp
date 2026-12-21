@@ -120,6 +120,8 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		static const D3D_SHADER_MACRO grassDefines[] = { { "OBJECT_BUFFER", "1" }, { "GRASS", "1" }, { nullptr, nullptr } };
 		m_ShaderMgr->AddShader("GrassVS", CShader::ST_VS, L"../bin/Shaders1/Default.hlsl", grassDefines);
 		m_ShaderMgr->AddShader("TrampleCS", CShader::ST_CS, L"../bin/Shaders1/Trample.hlsl", nullptr);
+		static const D3D_SHADER_MACRO trackDefines[] = { { "TRACK_MARKS", "1" }, { nullptr, nullptr } };
+		m_ShaderMgr->AddShader("TrackMarkCS", CShader::ST_CS, L"../bin/Shaders1/Trample.hlsl", trackDefines);	// 바퀴 자국 찍기
 	}
 
 	//PSOMgr
@@ -449,6 +451,9 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		// 풀 눌림 맵: 회복 + 탱크 발자국 (Compute)
 		m_PSOMgr->AddPSO("TramplePSO", CPSO::Create()->Create_ComputePSO(
 			m_RootSignatureMgr->Get("TrampleRS"), m_ShaderMgr->GetShaderObj("TrampleCS")));
+		// 바퀴 자국 맵 (Compute, 같은 RS)
+		m_PSOMgr->AddPSO("TrackMarkPSO", CPSO::Create()->Create_ComputePSO(
+			m_RootSignatureMgr->Get("TrampleRS"), m_ShaderMgr->GetShaderObj("TrackMarkCS")));
 	}
 
 	//Renderer

@@ -16,6 +16,9 @@ struct GrassStamper     // Engine_Struct.h 의 GrassStamper 와 같아야 한다
     float  MoveSign;    // +1 전진, -1 후진, 0 정지
 };
 
+StructuredBuffer<GrassStamper> gStampers : register(t0);
+
+#ifndef TRACK_MARKS
 cbuffer cbTrample : register(b0)    // 루트 상수 8개
 {
     float2 gOrigin;         // 맵이 덮는 정사각형의 (최소 x, 최소 z)
@@ -27,7 +30,6 @@ cbuffer cbTrample : register(b0)    // 루트 상수 8개
     uint   gReset;          // 1 = 처음: 0 으로 채운다
 };
 
-StructuredBuffer<GrassStamper> gStampers : register(t0);
 RWStructuredBuffer<float4>     gTrample  : register(u0);
 
 [numthreads(8, 8, 1)]
@@ -68,3 +70,62 @@ void CS(uint3 id : SV_DispatchThreadID)
 
     gTrample[index] = t;
 }
+#else
+//---------------------------------------------------------------------------------------
+// 바퀴 자국 (CRenderer::Dispatch_TrackMarks). 탱크 하나 = Dispatch 하나, 차체를 덮는 정사각형 텍셀만 돈다.
+// 궤도 밑(차체 양옆 TrackWidth 띠)인 텍셀에 (진하기, 진행 방향, 지금 시각)을 쓴다. 지형 PS(Default.hlsl ApplyTrackMarks)가 읽는다
+//---------------------------------------------------------------------------------------
+cbuffer cbTrack : register(b0)      // 루트 상수 8개
+{
+    float2 gMapOrigin;      // 맵 (최소 x, 최소 z)
+    float  gMapTexel;       // 텍셀 하나 (m)
+    uint   gMapSize;        // 한 변 텍셀 수
+    float  gNow;            // 지금 시각 (초, 지형 PS 의 gGrassTime 과 같은 시계)
+    uint   gStamperIndex;   // 0xFFFFFFFF = 맵 전체 지우기
+    uint2  gTexelMin;       // 이번 Dispatch 가 덮는 사각형의 첫 텍셀
+};
+
+RWTexture2D<float4> gTrackMarks : register(u1);
+
+static const float TRACK_HOLD_SECONDS = 60.f;   // Default.hlsl 와 같게
+static const float TRACK_FADE_SECONDS = 60.f;
+
+[numthreads(8, 8, 1)]
+void CS(uint3 id : SV_DispatchThreadID)
+{
+    const uint2 texel = gTexelMin + id.xy;
+    if (any(texel >= gMapSize))
+        return;
+    if (gStamperIndex == 0xFFFFFFFFu)
+    {
+        gTrackMarks[texel] = float4(0.f, 0.f, 0.f, -1000.f);
+        return;
+    }
+
+    const GrassStamper s = gStampers[gStamperIndex];
+    const float2 p = gMapOrigin + (float2(texel) + 0.5f) * gMapTexel;
+    const float2 d = p - s.Position;
+    const float  along = abs(dot(d, s.Forward));
+    const float  side = abs(dot(d, float2(s.Forward.y, -s.Forward.x)));
+    const float  inner = s.HalfWidth - s.TrackWidth;
+    if (along > s.HalfLength || side < inner || side > s.HalfWidth)
+        return;
+
+    // 가장자리를 부드럽게: 궤도 띠 안쪽·바깥쪽 10cm, 앞뒤 끝 40cm (바퀴가 땅에 닿는 길이가 차체보다 짧다)
+    const float edge = smoothstep(0.f, 0.1f, min(side - inner, s.HalfWidth - side));
+    const float ends = smoothstep(0.f, 0.4f, s.HalfLength - along);
+    const float press = edge * ends;
+
+    // 이전 자국이 이번 것보다 진하면 유지 (흐려진 정도까지 반영해서 비교)
+    const float4 old = gTrackMarks[texel];
+    const float oldK = old.x * saturate(1.f - (gNow - old.w - TRACK_HOLD_SECONDS) / TRACK_FADE_SECONDS);
+    if (press <= oldK)
+        return;
+
+    // 방향은 부호를 맞춘다 (x >= 0): 앞으로 간 자국과 뒤로 간 자국이 섞여도 선형 필터에서 0 이 되지 않게. 무늬는 부호와 상관없다
+    float2 dir = s.Forward;
+    if (dir.x < 0.f)
+        dir = -dir;
+    gTrackMarks[texel] = float4(press, dir, gNow);
+}
+#endif

@@ -90,6 +90,16 @@
 #define SRV_SLOT_BLOOM_B        3
 #define SRV_SLOT_GBUFFER0       4       // G-Buffer 4장 = 4,5,6,7 + 깊이 8. 라이팅 패스가 5칸 테이블 하나로 바인딩 (t0~t4, space2)
 #define SRV_SLOT_DEPTH          8
+#define SRV_SLOT_TRACKMARK      9       // 6주차 바퀴 자국 맵 SRV (DefaultRS slot 18, t9 space1, 지형 PS)
+#define SRV_SLOT_TRACKMARK_UAV  10      // 같은 텍스처의 UAV (TrampleRS slot 3, Trample.hlsl TRACK_MARKS)
+#define SRV_SLOT_SMOKE_VOXEL    11      // 7주차 연막 복셀 밀도 Texture3D SRV
+#define SRV_SLOT_SMOKE_VOXEL_UAV 12     //   같은 텍스처의 UAV (번짐 Compute)
+#define SRV_SLOT_SMOKE_NOISE    13      // 7주차 연막 3D 노이즈 SRV (시작할 때 Compute 로 한 번 만든다)
+#define SRV_SLOT_SMOKE_NOISE_UAV 14
+#define SRV_SLOT_SMOKE_RT       15      // 7주차 연막 레이마칭 결과 (절반 해상도 RT)
+
+#define TRACK_MAP_SIZE          3072    // 바퀴 자국 맵 한 변 텍셀 (풀 눌림 맵과 같은 600m 를 덮는다 → 약 0.2m 텍셀)
+#define TRACK_MAP_FORMAT        DXGI_FORMAT_R16G16B16A16_FLOAT    // x 진하기, yz 탱크 진행 방향, w 찍은 시각(초)
 
 #define RTV_ENGINE_RESERVED     8
 
@@ -98,6 +108,7 @@
 #define RTV_SLOT_BLOOM_A        1
 #define RTV_SLOT_BLOOM_B        2
 #define RTV_SLOT_GBUFFER0       3       // G-Buffer 4장 = 3,4,5,6
+#define RTV_SLOT_SMOKE          7       // 7주차 연막 레이마칭 결과 (절반 해상도)
 
 // Bloom bright pass 휘도 임계값 기본값. 지금 씬 조명은 거의 0~1 범위라 1.0 이면 남는 게 거의 없다
 // 실행 중 위/아래 화살표로 조절, B 키로 bright pass 결과 보기 (CRenderer)

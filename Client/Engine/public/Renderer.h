@@ -160,6 +160,9 @@ private:
 	GRASS_FIELD_DESC			m_GrassField{};
 	_uint						m_TrampleWidth = 0;				// 0 = 풀숲 없음
 	bool						m_TrampleReset = true;
+	ID3D12Resource*				m_TrackMarkTex = nullptr;		// 6주차 바퀴 자국 맵 Texture2D (TRACK_MAP_SIZE², 600m). 지난 자국 위에 계속 찍는다
+	D3D12_RESOURCE_STATES		m_TrackMarkState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+	bool						m_TrackMarkReset = true;
 	GrassStamper				m_GrassStampers[MAX_GRASS_STAMPERS] = {};
 	_uint						m_GrassStamperCount = 0;
 	float						m_GrassDeltaTime = 0.f;			// 이번 프레임 회복량 계산용 (Set_GrassStampers 가 넣고 Dispatch 가 0 으로)
@@ -186,7 +189,9 @@ private:
 	void Upload_StaticBuffers();	// 6주차: 스테이징 → Default 힙 복사 기록 (Build_StaticDraws 다음 커맨드 리스트에서 한 번)
 	void Release_StaticBuffers();
 	void Dispatch_GrassTrample();	// 6주차: 눌림 맵 Compute (회복 + 발자국). 컬링 다음, 그래픽 패스 전
-	void Bind_GrassParams();		// 6주차: DefaultRS slot 16 풀 상수, slot 17 눌림 맵
+	void Bind_GrassParams();		// 6주차: DefaultRS slot 16 지면 상수, slot 17 눌림 맵, slot 18 바퀴 자국 맵 (메인 패스 시작에 한 번)
+	void Create_TrackMarkMap();		// 6주차: 바퀴 자국 텍스처 + SRV/UAV (Set_GrassField 에서)
+	void Dispatch_TrackMarks();		// 6주차: 탱크마다 차체 둘레 사각형만 Dispatch → 궤도 밑 텍셀에 자국
 	void Bind_ObjectBuffer();		// DefaultRS slot 12: this frame object buffer, slot 13: object base = 0, slot 14: track deform buffer
 	void Bind_DefaultRS_for_MainPass();	// DefaultRS + PassCB(0) + shadow map + texture table + debug mode
 	void Bind_TrackRig();				// DefaultRS slot 11: tank track rig buffer (TrackLinkMove in Common.hlsl)

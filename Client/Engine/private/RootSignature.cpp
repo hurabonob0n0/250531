@@ -137,11 +137,14 @@ CRootSignature* CRootSignature::CreateDefaultGraphicsRootSignature()
 	// 컬링 CS 가 채운다. VS 는 gObjectData[gVisibleObjects[gObjectBase + SV_InstanceID]] 로 읽는다
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 7, 1, D3D12_SHADER_VISIBILITY_VERTEX);
 
-	// slot 16: 풀숲 상수 (b5) 12개 = 바람 방향·세기, 그리는 거리, 눌림 맵 위치·크기, 시간 (6주차, Default.hlsl GRASS VS 만 읽는다)
-	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 5, 0, D3D12_SHADER_VISIBILITY_VERTEX, 12);
+	// slot 16: 지면 상수 (b5) 12개 = 바람 방향·세기, 그리는 거리, 눌림 맵 위치·크기, 시간 (6주차. 풀 VS + 지형 PS 의 바퀴 자국이 읽는다)
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 5, 0, D3D12_SHADER_VISIBILITY_ALL, 12);
 
 	// slot 17: 풀 눌림 맵 StructuredBuffer<float4> gTrample (t8, space1). 루트 SRV, 정점 셰이더만. CRenderer 의 Default 힙 버퍼 하나를 모든 프레임이 같이 쓴다
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 8, 1, D3D12_SHADER_VISIBILITY_VERTEX);
+
+	// slot 18: 바퀴 자국 맵 Texture2D gTrackMarks (t9, space1). 텍스처라 루트 SRV 를 못 쓰고 테이블(힙 엔진 칸 SRV_SLOT_TRACKMARK). 지형 PS 만
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 9, 1, 1, D3D12_SHADER_VISIBILITY_PIXEL);
 
 	auto staticSamplers = GetStaticSamplers();
 
@@ -333,6 +336,7 @@ CRootSignature* CRootSignature::CreateTrampleRootSignature()
 	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 0, D3D12_SHADER_VISIBILITY_ALL, 8);	// slot 0: b0 맵 원점·텍셀 크기·폭, dt, 회복 속도, 누르는 것 수, 초기화
 	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 0, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 1: t0 누르는 것 (GrassStamper, FrameResource 업로드 버퍼)
 	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 0, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 2: u0 눌림 맵 (float4)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 1, D3D12_SHADER_VISIBILITY_ALL);				// slot 3: u1 바퀴 자국 맵 (RWTexture2D, 힙 엔진 칸 SRV_SLOT_TRACKMARK_UAV)
 
 	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
 	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());

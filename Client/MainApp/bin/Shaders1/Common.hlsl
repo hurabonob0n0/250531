@@ -85,8 +85,8 @@ ObjectData LoadObjectData(uint instanceID)
     return gObjectData[gVisibleObjects[gObjectBase + instanceID]];
 }
 
-#ifdef GRASS
-// 6주차 풀숲 (DefaultRS slot 16, 루트 상수 12개). CRenderer::Bind_GrassParams 의 GRASS_CONSTANTS 와 순서가 같아야 한다
+// 6주차 지면 상수 (DefaultRS slot 16, 루트 상수 12개). CRenderer::Bind_GrassParams 의 GRASS_CONSTANTS 와 순서가 같아야 한다
+// 풀 VS(바람·눌림)와 지형 PS(바퀴 자국: 맵 위치·크기, 시간)가 같이 읽는다
 cbuffer cbGrass : register(b5)
 {
     float2 gWindDir;            // 월드 xz, 정규화됨
@@ -99,6 +99,11 @@ cbuffer cbGrass : register(b5)
     float  gGrassTime;          // 바람 위상 (초)
     float2 gGrassPad;
 };
+
+// 6주차 바퀴 자국 맵 (DefaultRS slot 18, 테이블): x 진하기, yz 탱크 진행 방향, w 찍은 시각(gGrassTime 기준). 눌림 맵과 같은 600m 를 덮는다
+Texture2D gTrackMarks : register(t9, space1);
+
+#ifdef GRASS
 
 // 풀 눌림 맵 (DefaultRS slot 17): xy 눕는 방향(월드 xz), z 눌린 정도 0~1. Trample.hlsl 이 매 프레임 회복 + 탱크 발자국
 StructuredBuffer<float4> gTrample : register(t8, space1);

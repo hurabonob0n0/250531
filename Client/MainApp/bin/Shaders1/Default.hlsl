@@ -250,6 +250,36 @@ float3 ObjectAlbedoTint(float3 posW, uint objType, uint team, out bool isBorderL
     return tint;
 }
 
+//---------------------------------------------------------------------------------------
+// 6주차 바퀴 자국 (지형만). 탱크 궤도 밑 텍셀에 Compute(Trample.hlsl TRACK_MARKS)가 찍어 둔 값을 읽어
+// 다져진 흙(어둡게) + 궤도 링크 무늬(진행 방향으로 0.2m 마다 홈, 노멀도 기울인다)를 알베도·노멀에 섞는다.
+// 찍은 시각으로 60초 뒤부터 60초 동안 흐려진다 (맵을 매 프레임 지우지 않아도 된다)
+//---------------------------------------------------------------------------------------
+static const float TRACK_HOLD_SECONDS = 60.f;
+static const float TRACK_FADE_SECONDS = 60.f;
+static const float TRACK_LINK_PITCH   = 0.2f;
+
+void ApplyTrackMarks(float3 posW, inout float3 albedo, inout float3 normalW)
+{
+    if (gTrampleWidth == 0)
+        return;
+    const float2 uv = (posW.xz - gTrampleOrigin) / (gTrampleTexel * gTrampleWidth);
+    if (any(uv < 0.f) || any(uv > 1.f))
+        return;
+    const float4 mark = gTrackMarks.SampleLevel(gsamLinearClamp, uv, 0.f);
+    const float age = gGrassTime - mark.w;
+    const float k = mark.x * saturate(1.f - (age - TRACK_HOLD_SECONDS) / TRACK_FADE_SECONDS);
+    if (k <= 0.001f)
+        return;
+
+    const float len = length(mark.yz);
+    const float2 dir = (len > 1e-3f) ? mark.yz / len : float2(1.f, 0.f);
+    const float phase = dot(posW.xz, dir) / TRACK_LINK_PITCH;
+    const float groove = smoothstep(0.30f, 0.45f, abs(frac(phase) - 0.5f));    // 1 = 링크 사이 홈
+    albedo *= lerp(1.f, 0.58f - 0.16f * groove, k);
+    normalW = normalize(normalW + float3(dir.x, 0.f, dir.y) * (cos(phase * 6.2831853f) * 0.45f * k));
+}
+
 #ifdef GBUFFER
 //---------------------------------------------------------------------------------------
 // Deferred geometry pass: same inputs as the forward PS below, but instead of lighting
@@ -272,6 +302,8 @@ GBufferOut PS(VertexOut pin)
 	float3 bumpedNormalW = NormalSampleToWorldSpace(normalMapSample.rgb, pin.NormalW, pin.TangentW);
 
     const float shininess = (1.0f - matData.Roughness) * normalMapSample.a;
+    if (pin.ObjInfo.y == 1)
+        ApplyTrackMarks(pin.PosW, diffuseAlbedo.rgb, bumpedNormalW);    // 6주차: 지형 바퀴 자국
 
     // Tints go into the albedo (see ObjectAlbedoTint). Only the border line uses emissive (unlit blue).
     bool isBorderLine;
@@ -318,6 +350,8 @@ float4 PS(VertexOut pin) : SV_Target
 	
 	float4 normalMapSample = gTextureMaps[normalMapIndex].Sample(gsamAnisotropicWrap, pin.TexC);
 	float3 bumpedNormalW = NormalSampleToWorldSpace(normalMapSample.rgb, pin.NormalW, pin.TangentW);
+    if (pin.ObjInfo.y == 1)
+        ApplyTrackMarks(pin.PosW, diffuseAlbedo.rgb, bumpedNormalW);    // 6주차: 지형 바퀴 자국
 
     if (gDebugMode == 1) {
         bumpedNormalW = bumpedNormalW * 0.5f + 0.5f;
