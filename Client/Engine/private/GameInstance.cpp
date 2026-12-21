@@ -155,6 +155,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		static const D3D_SHADER_MACRO aoBlurHDefines[] = { { "BLUR_H", "1" }, { nullptr, nullptr } };
 		static const D3D_SHADER_MACRO aoBlurVDefines[] = { { "BLUR_V", "1" }, { nullptr, nullptr } };
 		m_ShaderMgr->AddShader("SsaoCS", CShader::ST_CS, L"../bin/Shaders1/SSAO.hlsl", nullptr);
+		m_ShaderMgr->AddShader("HiZCS", CShader::ST_CS, L"../bin/Shaders1/HiZ.hlsl", nullptr);		// 8주차 Hi-Z
 		m_ShaderMgr->AddShader("SsaoBlurHCS", CShader::ST_CS, L"../bin/Shaders1/SSAO.hlsl", aoBlurHDefines);
 		m_ShaderMgr->AddShader("SsaoBlurVCS", CShader::ST_CS, L"../bin/Shaders1/SSAO.hlsl", aoBlurVDefines);
 	}
@@ -535,6 +536,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		for (auto& n : names)
 			m_PSOMgr->AddPSO(n[0], CPSO::Create()->Create_ComputePSO(m_RootSignatureMgr->Get("BloomCSRS"), m_ShaderMgr->GetShaderObj(n[1])));
 		// 8주차 SSAO
+		m_PSOMgr->AddPSO("HiZPSO", CPSO::Create()->Create_ComputePSO(m_RootSignatureMgr->Get("BloomCSRS"), m_ShaderMgr->GetShaderObj("HiZCS")));
 		const char* aoNames[3][2] = { { "SsaoPSO", "SsaoCS" }, { "SsaoBlurHPSO", "SsaoBlurHCS" }, { "SsaoBlurVPSO", "SsaoBlurVCS" } };
 		for (auto& n : aoNames)
 			m_PSOMgr->AddPSO(n[0], CPSO::Create()->Create_ComputePSO(m_RootSignatureMgr->Get("SSAORS"), m_ShaderMgr->GetShaderObj(n[1])));

@@ -220,7 +220,7 @@ private:
 	/* 8주차: GPU 타이머 (D3D12 타임스탬프 쿼리). 패스 경계에서 EndQuery → Present 직전 ResolveQueryData → 읽기 전용 버퍼.
 	   같은 프레임 리소스 칸을 다시 쓸 때(펜스 대기 뒤) 그 칸에 남은 3프레임 전 결과를 읽는다 → GPU 를 기다리지 않는다 */
 public:
-	enum GPU_TIMER { GT_FRAME, GT_COMPUTE, GT_SHADOW, GT_SCENE, GT_LIGHTING, GT_SSAO, GT_SMOKE, GT_TRANSPARENT, GT_POST, GT_BLOOM, GT_UI, GT_END };
+	enum GPU_TIMER { GT_FRAME, GT_COMPUTE, GT_SHADOW, GT_SCENE, GT_LIGHTING, GT_SSAO, GT_SMOKE, GT_TRANSPARENT, GT_POST, GT_BLOOM, GT_UI, GT_HIZ, GT_END };
 private:
 	ID3D12QueryHeap*			m_TimestampHeap = nullptr;			// TIMESTAMP 쿼리 (프레임 칸 3 x 타이머 x 2)
 	ID3D12Resource*				m_TimestampReadback = nullptr;		// READBACK 힙, 같은 배치 (UINT64)
@@ -248,6 +248,21 @@ private:
 	void Release_BloomChain();
 	// HDR RT(PIXEL|NON_PIXEL 읽기 상태) → 최종 Bloom SRV. B 키 보기 1 이면 prefilter 결과만
 	D3D12_GPU_DESCRIPTOR_HANDLE Render_BloomCS(class CRenderTarget* pHDR, bool prefilterOnly);
+
+	/* 8주차: Hi-Z 가림 컬링. 씬 뒤 깊이로 max 피라미드를 만들고 다음 프레임 메인 패스 컬링이 쓴다 */
+	ID3D12Resource*				m_HiZ = nullptr;
+	UINT						m_HiZScreenW = 0, m_HiZScreenH = 0, m_HiZMips = 0;
+	bool						m_HiZValid = false;			// 이번 크기로 한 번이라도 만들었고 카메라가 있었는지
+	_float4x4					m_HiZViewProj{};			// 피라미드를 만든 프레임의 메인 카메라 ViewProj
+	ID3D12Resource*				m_CullStatsBuffer = nullptr;	// u3: [동적 통과, 동적 가림, 정적 통과, 정적 가림]
+	ID3D12Resource*				m_CullStatsZero = nullptr;		// 매 프레임 0 으로 되돌릴 때 복사할 원본 (업로드 힙)
+	ID3D12Resource*				m_CullStatsReadback = nullptr;	// 프레임 칸마다 16B
+	bool						m_CullStatsPending[g_NumFrameResources] = {};
+	UINT						m_CullStats[4] = {};
+	bool Create_HiZ(UINT screenW, UINT screenH);
+	void Build_HiZ();
+	bool Create_CullStats();
+	void Read_CullStats();
 
 	/* 8주차: 디버그 선. Add_DebugLine 으로 모은 것을 Render 가 이번 프레임 버퍼에 올려 그리고 비운다 */
 	vector<DebugLineVertex>		m_DebugLines;

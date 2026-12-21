@@ -121,6 +121,9 @@
 #define SRV_SLOT_SMOKE_CARVE_UAV 17     //   같은 텍스처의 UAV (SmokeCarve.hlsl)
 #define SRV_SLOT_BLOOM_CHAIN    24      // 8주차 Compute Bloom 체인: 단계 i 마다 4칸 (Down SRV, Down UAV, Temp SRV, Temp UAV) → 24 ~ 47
 #define SRV_SLOT_SSAO           48      // 8주차 SSAO: 48 결과 SRV, 49 결과 UAV, 50 블러 임시 SRV, 51 임시 UAV (절반 해상도 R8)
+#define HIZ_MAX_MIPS            12      // 8주차 Hi-Z 단계 수 상한 (단계 0 = 화면 절반. 4K 까지 1x1 에 닿는다)
+#define SRV_SLOT_HIZ            52      // 8주차 Hi-Z 단계 i: 52 + i*2 SRV, 53 + i*2 UAV → 52 ~ 75
+#define SRV_SLOT_HIZ_ALL        76      // 8주차 Hi-Z 전체 단계 SRV (컬링 CS t1)
 
 #define TRACK_MAP_SIZE          3072    // 바퀴 자국 맵 한 변 텍셀 (풀 눌림 맵과 같은 600m 를 덮는다 → 약 0.2m 텍셀)
 #define TRACK_MAP_FORMAT        DXGI_FORMAT_R16G16B16A16_FLOAT    // x 진하기, yz 탱크 진행 방향, w 찍은 시각(초)

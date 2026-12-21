@@ -281,6 +281,9 @@ CRootSignature* CRootSignature::CreateCullRootSignature()
 	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 0, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 2: u0 간접 인자 (raw, InstanceCount 에 InterlockedAdd)
 	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 1, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 3: u1 보이는 오브젝트 칸 번호
 	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 2, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 4: u2 인스턴스별 컬링 결과 (디버그 보기용)
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 1, 0, D3D12_SHADER_VISIBILITY_ALL, 20);	// slot 5: b1 8주차 Hi-Z (지난 프레임 ViewProj, 화면 크기, 단계 수, 플래그). 전체 63 DWORD (한도 64)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 1, D3D12_SHADER_VISIBILITY_ALL);			// slot 6: t1 8주차 Hi-Z 전체 단계
+	Push(D3D12_ROOT_PARAMETER_TYPE_UAV, 3, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 7: u3 8주차 메인 패스 통과/가림 개수
 
 	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
 	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());

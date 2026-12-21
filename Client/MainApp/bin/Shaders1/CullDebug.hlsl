@@ -1,6 +1,6 @@
 // GPU 주도 렌더링 3단계 디버그: 컬링 경계 구와 고정한 절두체를 선으로 그린다 (CRenderer::Render_CullDebug, CullDebugRS / CullDebugPSO)
 // 정점 버퍼 없음. 모드 0 = 인스턴스 하나당 구 하나(원 3개 x 선분 32개), 모드 1 = 고정한 카메라 절두체(모서리 12개)
-// 색: 초록 = 이번 프레임 보임(그려짐), 빨강 = 잘림. 잘린 구는 컬링 카메라 밖이라 Q 키로 컬링 카메라를 고정하고 카메라를 옮겨야 보인다
+// 색: 초록 = 이번 프레임 보임(그려짐), 빨강 = 잘림, 파랑 = Hi-Z 로 가려짐(8주차). 잘린 구는 컬링 카메라 밖이라 Q 키로 컬링 카메라를 고정하고 카메라를 옮겨야 보인다
 
 struct CullInstance             // Engine_Struct.h 의 CullInstance 와 같아야 한다 (32B)
 {
@@ -75,7 +75,9 @@ VertexOut VS(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
     const float3 dir = (circle == 0) ? float3(c, 0.f, s) : (circle == 1) ? float3(c, s, 0.f) : float3(0.f, c, s);
 
     vout.PosH = mul(float4(sphere.xyz + dir * sphere.w, 1.f), gViewProj);
-    vout.Color = gCullFlags[gFlagBase + index] ? float4(0.f, 1.2f, 0.2f, 1.f) : float4(1.5f, 0.1f, 0.1f, 1.f);
+    // 8주차: 2 = Hi-Z 로 가려짐 (파랑)
+    const uint flag = gCullFlags[gFlagBase + index];
+    vout.Color = (flag == 1) ? float4(0.f, 1.2f, 0.2f, 1.f) : (flag == 2) ? float4(0.2f, 0.5f, 1.8f, 1.f) : float4(1.5f, 0.1f, 0.1f, 1.f);
     return vout;
 }
 

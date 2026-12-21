@@ -18,6 +18,7 @@ static float BloomThreshold = BLOOM_THRESHOLD_DEFAULT;
 static int   BloomDebugView = 0;
 static int   BloomMethod    = 1;
 static bool  SsaoEnabled    = true;     // 8주차 F1: SSAO 켬/끔 (Deferred 전용)
+static bool  HiZEnabled     = true;     // 8주차 Ins: Hi-Z 가림 컬링 켬/끔 (메인 패스만)
 static float BloomIntensity = BLOOM_INTENSITY_DEFAULT;
 static int   TonemapMode    = TONEMAP_MODE_DEFAULT;
 
@@ -688,19 +689,45 @@ void CRenderer::Dispatch_Culling()
         m_CommandList->CopyBufferRegion(pArgs, static_cast<UINT64>(MAX_INDIRECT_DRAWS) * sizeof(IndirectDrawArgs),
             m_StaticArgTemplate->Resource(), 0, static_cast<UINT64>(m_StaticArgCount) * sizeof(IndirectDrawArgs));
 
+    // 8주차: 메인 패스 통계 버퍼를 0 으로 (프레임마다 COMMON 으로 돌아와 있다)
+    if (m_CullStatsBuffer == nullptr)
+        Create_CullStats();
+    const bool hasStats = (m_CullStatsBuffer != nullptr);
+    if (hasStats)
+    {
+        m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_CullStatsBuffer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST));
+        m_CommandList->CopyBufferRegion(m_CullStatsBuffer, 0, m_CullStatsZero, 0, 16);
+    }
+
     // (2) 컬링: 인자 InstanceCount 에 InterlockedAdd, 보이는 오브젝트 칸을 visible 에
-    D3D12_RESOURCE_BARRIER toUav[3] = {
+    D3D12_RESOURCE_BARRIER toUav[4] = {
         CD3DX12_RESOURCE_BARRIER::Transition(pArgs, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
         CD3DX12_RESOURCE_BARRIER::Transition(pVisible, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
-        CD3DX12_RESOURCE_BARRIER::Transition(pFlags, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
-    m_CommandList->ResourceBarrier(3, toUav);
+        CD3DX12_RESOURCE_BARRIER::Transition(pFlags, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        CD3DX12_RESOURCE_BARRIER::Transition(m_CullStatsBuffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) };
+    m_CommandList->ResourceBarrier(hasStats ? 4 : 3, toUav);
 
     {
+        m_GameInstance->Set_DescriptorHeap();       // 8주차: Hi-Z 를 테이블(slot 6)로 거니까 셰이더 보이는 힙이 필요
         m_CommandList->SetComputeRootSignature(m_GameInstance->GetRootSignature("CullRS"));
         m_CommandList->SetPipelineState(m_GameInstance->GetPSO("CullPSO"));
         m_CommandList->SetComputeRootUnorderedAccessView(2, pArgs->GetGPUVirtualAddress());
         m_CommandList->SetComputeRootUnorderedAccessView(3, pVisible->GetGPUVirtualAddress());
         m_CommandList->SetComputeRootUnorderedAccessView(4, pFlags->GetGPUVirtualAddress());
+        m_CommandList->SetComputeRootUnorderedAccessView(7, hasStats ? m_CullStatsBuffer->GetGPUVirtualAddress() : pFlags->GetGPUVirtualAddress());
+
+        // 8주차 Hi-Z (b1): 메인 패스만 가림 검사. 피라미드가 없거나(첫 프레임·크기 바뀜) C 로 껐으면 쉰다
+        //   Q 로 고정하면 고정한 절두체 + 그때 피라미드로 계속 검사한다 (Build_HiZ 가 고정 중에는 다시 안 만든다)
+        struct HIZ_CONSTANTS { _float4x4 ViewProj; float ScreenW, ScreenH; UINT Mips, Flags; };     // Flags 비트 0 가림 검사, 비트 1 통계
+        HIZ_CONSTANTS hizMain{}, hizOff{};
+        const bool hizOn = HiZEnabled && m_HiZValid && m_HiZ != nullptr && GpuCulling && m_GameInstance->Is_CameraValid();
+        XMStoreFloat4x4(&hizMain.ViewProj, XMMatrixTranspose(XMLoadFloat4x4(&m_HiZViewProj)));
+        hizMain.ScreenW = static_cast<float>(m_HiZScreenW);
+        hizMain.ScreenH = static_cast<float>(m_HiZScreenH);
+        hizMain.Mips = m_HiZMips;
+        hizMain.Flags = (hizOn ? 1u : 0u) | (hasStats ? 2u : 0u);
+        m_CommandList->SetComputeRootDescriptorTable(6, (m_HiZ != nullptr) ? m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_HIZ_ALL)
+                                                                           : m_GameInstance->Get_TextureGpuHandle(0));  // 없으면 아무 Texture2D (안 읽는다)
 
         // 평면 6개 (Gribb-Hartmann, 행 벡터 v * M): 열 4 ± 열 1/2, 열 3(near, D3D z >= 0), 열 4 - 열 3. 안쪽이 + 가 되게 정규화
         // Eye: 거리 컷(풀 LOD)용 메인 카메라 위치. 그림자 패스도 같은 위치로 잰다
@@ -736,6 +763,7 @@ void CRenderer::Dispatch_Culling()
                 cc.Count = m_CullRanges[p].Count;
                 cc.FlagBase = 0;
                 m_CommandList->SetComputeRoot32BitConstants(0, sizeof(CULL_CONSTANTS) / 4, &cc, 0);
+                m_CommandList->SetComputeRoot32BitConstants(5, sizeof(HIZ_CONSTANTS) / 4, (p == IPASS_MAIN) ? &hizMain : &hizOff, 0);
                 m_CommandList->Dispatch((cc.Count + 63) / 64, 1, 1);      // Cull.hlsl numthreads(64, 1, 1)
             }
         }
@@ -753,6 +781,7 @@ void CRenderer::Dispatch_Culling()
                 cc.Count = m_StaticCullRanges[p].Count;
                 cc.FlagBase = STATIC_FLAG_BASE;
                 m_CommandList->SetComputeRoot32BitConstants(0, sizeof(CULL_CONSTANTS) / 4, &cc, 0);
+                m_CommandList->SetComputeRoot32BitConstants(5, sizeof(HIZ_CONSTANTS) / 4, (p == IPASS_MAIN) ? &hizMain : &hizOff, 0);
                 m_CommandList->Dispatch((cc.Count + 63) / 64, 1, 1);
             }
         }
@@ -764,6 +793,14 @@ void CRenderer::Dispatch_Culling()
         CD3DX12_RESOURCE_BARRIER::Transition(pVisible, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
         CD3DX12_RESOURCE_BARRIER::Transition(pFlags, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) };
     m_CommandList->ResourceBarrier(3, toRead);
+
+    // 8주차: 통계를 이 프레임 칸의 읽기 버퍼로 (3프레임 뒤 Read_CullStats 가 읽는다)
+    if (hasStats)
+    {
+        m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_CullStatsBuffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE));
+        m_CommandList->CopyBufferRegion(m_CullStatsReadback, m_GpuTimerSlot * 16ull, m_CullStatsBuffer, 0, 16);
+        m_CullStatsPending[m_GpuTimerSlot] = true;
+    }
 
     EndGpuEvent(m_CommandList);
 }
@@ -854,6 +891,7 @@ void CRenderer::Render()
 #pragma region ShadowPass
     m_GameInstance->Reset_CommandList_and_Allocator(m_GameInstance->GetPSO("ShadowPSO"));
     Read_GpuTimers();           // 8주차: 이 프레임 칸에 남은 3프레임 전 GPU 시간
+    Read_CullStats();           // 8주차: 같은 칸의 메인 패스 통과/가림 개수
     Begin_GpuTimer(GT_FRAME);
     Begin_GpuTimer(GT_COMPUTE);
     Upload_StaticBuffers();     // 6주차: 정적 버퍼를 새로 만든 프레임에만 스테이징 → Default 힙 복사
@@ -927,6 +965,7 @@ void CRenderer::Render()
         Render_Scene_Deferred();
     Render_CullDebug();         // Z 키: 컬링 경계 구 / Q 키로 고정한 절두체 (HDR RT 에 선으로)
     Render_DebugLines();        // 8주차: Add_DebugLine 으로 모은 선 (캐릭터 뼈 F11)
+    Build_HiZ();                // 8주차: 이 프레임 깊이로 Hi-Z → 다음 프레임 메인 패스 가림 컬링
 
     BeginGpuEvent(m_CommandList, L"PostProcess (Bloom + Tonemap)");
     Begin_GpuTimer(GT_POST);
@@ -1175,6 +1214,11 @@ void CRenderer::Handle_DebugKeys()
 
     if (m_GameInstance->Key_Down('B'))
         BloomDebugView = (BloomDebugView + 1) % 3;
+    if (m_GameInstance->Key_Down(VK_INSERT))
+    {
+        HiZEnabled = !HiZEnabled;
+        OutputDebugStringW(HiZEnabled ? L"[Hi-Z] on\n" : L"[Hi-Z] off\n");
+    }
     if (m_GameInstance->Key_Down(VK_F1))
     {
         SsaoEnabled = !SsaoEnabled;
@@ -1547,6 +1591,12 @@ void CRenderer::Update_StatusConsole()
         : L"PS 절반 해상도 가우시안 x3 (2주차)");
     swprintf_s(lines[n++], L" G-Buffer 썸네일 [H]          : %s", ShowGBufferThumbnails ? (RenderPath != RP_FORWARD ? L"켬 (알베도 | 노멀 | 광택 | 발광 | 깊이)" : L"켬 (Forward 에서는 안 보임)") : L"끔");
     swprintf_s(lines[n++], L" GPU 컬링        [C]          : %s  (검사 그림자 %u + 메인 %u 인스턴스, 간접 인자 %u개)", GpuCulling ? L"켬" : L"끔 (전부 그림)", s_LastCullCount[0], s_LastCullCount[1], s_LastArgCount);
+    {
+        const UINT dynPass = m_CullStats[0], dynOcc = m_CullStats[1], stPass = m_CullStats[2], stOcc = m_CullStats[3];
+        swprintf_s(lines[n++], L" Hi-Z 가림 컬링  [Ins]        : %s  메인 패스 절두체 통과 중 가려짐: 정적 %u / %u (%.0f%%), 동적 %u / %u (%.0f%%)",
+            !HiZEnabled ? L"끔" : (m_HiZValid ? L"켬" : L"켬 (피라미드 준비 중)"),
+            stOcc, stPass, stPass ? 100.0 * stOcc / stPass : 0.0, dynOcc, dynPass, dynPass ? 100.0 * dynOcc / dynPass : 0.0);
+    }
     swprintf_s(lines[n++], L" 정적 (GPU 상주)              : %zu개 등록, 검사 그림자 %u + 메인 %u, 인자 %u개  (풀 눌림 맵 %u x %u)",
         m_StaticInstances.size(), m_StaticCullRanges[IPASS_SHADOW0].Count * SHADOW_CASCADE_COUNT, m_StaticCullRanges[IPASS_MAIN].Count, m_StaticArgCount, m_TrampleWidth, m_TrampleWidth);
     swprintf_s(lines[n++], L" 경계 구 보기    [Z] / 고정 [Q] : %s / %s", ShowCullSpheres ? L"켬 (초록 그려짐, 빨강 잘림)" : L"끔", FreezeCulling ? L"컬링 카메라 고정 (노란 절두체)" : L"카메라 따라감");
@@ -1573,8 +1623,8 @@ void CRenderer::Update_StatusConsole()
         const double* g = m_GpuTimerAvgMs;
         swprintf_s(lines[n++], L" [GPU ms] 전체 %.2f = 컴퓨트 %.2f | 그림자 %.2f | 씬 %.2f | 라이팅 %.2f | SSAO %.2f",
             g[GT_FRAME], g[GT_COMPUTE], g[GT_SHADOW], g[GT_SCENE], g[GT_LIGHTING], g[GT_SSAO]);
-        swprintf_s(lines[n++], L"          스카이·반투명 %.2f (연기 %.2f 포함) | 후처리 %.2f (Bloom %.2f) | 썸네일·UI %.2f",
-            g[GT_TRANSPARENT], g[GT_SMOKE], g[GT_POST], g[GT_BLOOM], g[GT_UI]);
+        swprintf_s(lines[n++], L"          스카이·반투명 %.2f (연기 %.2f 포함) | Hi-Z %.2f | 후처리 %.2f (Bloom %.2f) | 썸네일·UI %.2f",
+            g[GT_TRANSPARENT], g[GT_SMOKE], g[GT_HIZ], g[GT_POST], g[GT_BLOOM], g[GT_UI]);
     }
 
     std::vector<std::wstring> allLines(lines, lines + n);
@@ -1793,6 +1843,162 @@ D3D12_GPU_DESCRIPTOR_HANDLE CRenderer::Render_BloomCS(CRenderTarget* pHDR, bool 
     if (barrierCount > 0)
         m_CommandList->ResourceBarrier(barrierCount, barriers);
     return result;
+}
+#pragma endregion
+
+#pragma region HiZ
+// 8주차 Hi-Z 피라미드 (R32_FLOAT, 단계 0 = 화면 절반, 1x1 까지). 단계마다 SRV·UAV 하나씩 + 전체 SRV 하나
+bool CRenderer::Create_HiZ(UINT screenW, UINT screenH)
+{
+    if (m_HiZ != nullptr)
+        m_GameInstance->Flush_CommandQueue();
+    Safe_Release(m_HiZ);
+    m_HiZValid = false;
+
+    // 논리 크기는 올림 체인(960x540 → 480x270 → … → 1x1, 11단계): 픽셀 x 를 덮는 단계 l 텍셀 = x >> (l + 1) 이 정확히 맞는다
+    // 그런데 D3D12 밉은 내림 체인이라 960 너비면 10단계까지만 된다 (첫 실행 때 #722 CREATERESOURCE_INVALIDMIPLEVELS)
+    // → 실제 텍스처는 2의 거듭제곱(1024x1024)으로 잡는다. 2의 거듭제곱은 올림과 내림이 같아서 단계마다 논리 크기를 항상 담는다
+    //   남는 부분은 쓰지도 읽지도 않는다 (Build 는 논리 크기만 디스패치, Cull 은 화면 안 픽셀만 본다)
+    const UINT w0 = max(1u, (screenW + 1) / 2), h0 = max(1u, (screenH + 1) / 2);
+    UINT pw = 1, ph = 1;
+    while (pw < w0) pw <<= 1;
+    while (ph < h0) ph <<= 1;
+    UINT mips = 1;
+    for (UINT m = max(pw, ph); m > 1 && mips < HIZ_MAX_MIPS; m >>= 1)
+        ++mips;
+
+    const CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT);
+    const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32_FLOAT, pw, ph, 1, static_cast<UINT16>(mips), 1, 0,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    if (FAILED(m_Device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc,
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&m_HiZ))))
+    {
+        MSG_BOX("Failed to Create : Hi-Z");
+        return false;
+    }
+
+    for (UINT i = 0; i < mips; ++i)
+    {
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+        srv.Format = DXGI_FORMAT_R32_FLOAT;
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv.Texture2D.MostDetailedMip = i;
+        srv.Texture2D.MipLevels = 1;
+        m_Device->CreateShaderResourceView(m_HiZ, &srv, m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_HIZ + i * 2));
+
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+        uav.Format = DXGI_FORMAT_R32_FLOAT;
+        uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        uav.Texture2D.MipSlice = i;
+        m_Device->CreateUnorderedAccessView(m_HiZ, nullptr, &uav, m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_HIZ + i * 2 + 1));
+    }
+    D3D12_SHADER_RESOURCE_VIEW_DESC all{};
+    all.Format = DXGI_FORMAT_R32_FLOAT;
+    all.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    all.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    all.Texture2D.MipLevels = mips;
+    m_Device->CreateShaderResourceView(m_HiZ, &all, m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_HIZ_ALL));
+
+    m_HiZScreenW = screenW;
+    m_HiZScreenH = screenH;
+    m_HiZMips = mips;
+    return true;
+}
+
+// 씬을 다 그린 뒤: 메인 깊이 → 단계 0 → … → 1x1. 다음 프레임 Dispatch_Culling 이 메인 패스 가림 검사에 쓴다
+// 쉬는 상태는 전체 NON_PIXEL_SHADER_RESOURCE. 쓰는 단계만 잠깐 UAV 로 (단계마다 다음 디스패치가 읽으니 그 사이 전환이 동기화 역할)
+void CRenderer::Build_HiZ()
+{
+    if (!HiZEnabled || !GpuCulling)
+    {
+        m_HiZValid = false;
+        return;
+    }
+    // Q 로 컬링 카메라를 고정하면 피라미드도 그 순간 것을 그대로 둔다 → 카메라를 옮겨 '언덕 뒤 파란 구'를 밖에서 볼 수 있다
+    if (FreezeCulling && m_HiZValid)
+        return;
+    CRenderTarget* pHDR = m_GameInstance->m_HDRTarget;
+    const UINT W = pHDR->Get_Width(), H = pHDR->Get_Height();
+    if ((m_HiZScreenW != W || m_HiZScreenH != H || m_HiZ == nullptr) && !Create_HiZ(W, H))
+        return;
+
+    CScopedGpuEvent gpuEvent(m_CommandList, L"Hi-Z build");
+    Begin_GpuTimer(GT_HIZ);
+
+    ID3D12Resource* pDepth = m_GameInstance->Get_DepthStencilBuffer();
+    const D3D12_RESOURCE_STATES read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth, D3D12_RESOURCE_STATE_DEPTH_WRITE, read));
+
+    m_CommandList->SetComputeRootSignature(m_GameInstance->GetRootSignature("BloomCSRS"));    // b0 상수, t0 입력, (t1 안 씀), u0 출력
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("HiZPSO"));
+
+    UINT srcW = W, srcH = H;
+    D3D12_GPU_DESCRIPTOR_HANDLE src = m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_DEPTH);
+    for (UINT i = 0; i < m_HiZMips; ++i)
+    {
+        const UINT dstW = (srcW + 1) / 2, dstH = (srcH + 1) / 2;
+        m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_HiZ, read, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, i));
+        const UINT c[4] = { srcW, srcH, dstW, dstH };
+        m_CommandList->SetComputeRoot32BitConstants(0, 4, c, 0);
+        m_CommandList->SetComputeRootDescriptorTable(1, src);
+        m_CommandList->SetComputeRootDescriptorTable(2, src);
+        m_CommandList->SetComputeRootDescriptorTable(3, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_HIZ + i * 2 + 1));
+        m_CommandList->Dispatch((dstW + 7) / 8, (dstH + 7) / 8, 1);
+        m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_HiZ, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, read, i));
+        src = m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_HIZ + i * 2);
+        srcW = dstW;
+        srcH = dstH;
+    }
+
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth, read, D3D12_RESOURCE_STATE_DEPTH_WRITE));
+    End_GpuTimer(GT_HIZ);
+
+    // 이 깊이를 그린 카메라. 다음 프레임 컬링이 이걸로 다시 투영한다 (Q 키로 고정하면 가림 검사는 쉰다)
+    XMStoreFloat4x4(&m_HiZViewProj, m_GameInstance->Get_CameraViewProj());
+    m_HiZValid = m_GameInstance->Is_CameraValid();
+}
+
+// 3프레임 전 메인 패스 컬링 개수 (GPU 타이머와 같은 칸: 펜스 대기가 끝난 프레임이라 GPU 가 다 썼다)
+void CRenderer::Read_CullStats()
+{
+    const _uint slot = m_GpuTimerSlot;
+    if (m_CullStatsReadback == nullptr || !m_CullStatsPending[slot])
+        return;
+    m_CullStatsPending[slot] = false;
+    const D3D12_RANGE readRange = { slot * 16u, slot * 16u + 16u };
+    void* p = nullptr;
+    if (SUCCEEDED(m_CullStatsReadback->Map(0, &readRange, &p)))
+    {
+        memcpy(m_CullStats, static_cast<const BYTE*>(p) + slot * 16u, 16);
+        const D3D12_RANGE nothing = { 0, 0 };
+        m_CullStatsReadback->Unmap(0, &nothing);
+    }
+}
+
+bool CRenderer::Create_CullStats()
+{
+    const CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT), uploadHeap(D3D12_HEAP_TYPE_UPLOAD), readbackHeap(D3D12_HEAP_TYPE_READBACK);
+    const CD3DX12_RESOURCE_DESC uavDesc = CD3DX12_RESOURCE_DESC::Buffer(16, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    const CD3DX12_RESOURCE_DESC zeroDesc = CD3DX12_RESOURCE_DESC::Buffer(16);
+    const CD3DX12_RESOURCE_DESC readDesc = CD3DX12_RESOURCE_DESC::Buffer(16 * g_NumFrameResources);
+    if (FAILED(m_Device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &uavDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_CullStatsBuffer)))
+        || FAILED(m_Device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &zeroDesc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&m_CullStatsZero)))
+        || FAILED(m_Device->CreateCommittedResource(&readbackHeap, D3D12_HEAP_FLAG_NONE, &readDesc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_CullStatsReadback))))
+    {
+        Safe_Release(m_CullStatsBuffer);
+        Safe_Release(m_CullStatsZero);
+        Safe_Release(m_CullStatsReadback);
+        return false;
+    }
+    void* p = nullptr;
+    const D3D12_RANGE nothing = { 0, 0 };
+    if (SUCCEEDED(m_CullStatsZero->Map(0, &nothing, &p)))
+    {
+        memset(p, 0, 16);
+        m_CullStatsZero->Unmap(0, nullptr);
+    }
+    return true;
 }
 #pragma endregion
 
@@ -2911,6 +3117,10 @@ void CRenderer::Free()
     Safe_Release(m_TrackMarkTex);
     Release_Smoke();
     Safe_Release(m_InstancedCmdSignature);
+    Safe_Release(m_HiZ);
+    Safe_Release(m_CullStatsBuffer);
+    Safe_Release(m_CullStatsZero);
+    Safe_Release(m_CullStatsReadback);
     Release_Ssao();
     Release_BloomChain();
     Safe_Release(m_TimestampReadback);
