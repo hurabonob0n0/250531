@@ -58,6 +58,7 @@ private:
 	float m_fDeltaTime = 0.f;
 	XMVECTOR m_Pos1;
 	XMVECTOR m_Pos2;
+	unsigned long long m_SmokeHoleId = 0;	// 7주차: 연막을 뚫는 터널 하나 = 포탄 하나
 	float m_fYSpeed = 0.f;
 	bool isCollision = false;
 	float m_fCollisionDeltatime = 0.f;

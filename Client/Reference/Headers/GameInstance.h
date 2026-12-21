@@ -160,6 +160,8 @@ public: //For Terrain culling / LOD
 
 	/* CRenderer turns this on while it records the shadow pass. */
 	void		Set_ShadowPass(bool isShadowPass) { m_isShadowPass = isShadowPass; }
+	/* 7주차: 연막처럼 오브젝트가 아닌 곳(정적 함수 등)에서 렌더러 기능을 부를 때 */
+	CRenderer*	Get_MainRenderer() const { return m_MainRenderer; }
 	bool		Is_ShadowPass() const { return m_isShadowPass; }
 
 private:

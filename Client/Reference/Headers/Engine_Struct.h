@@ -94,6 +94,37 @@ namespace Engine
 	};
 	static_assert(sizeof(GrassStamper) == 32, "GrassStamper 크기가 Trample.hlsl 과 달라짐");
 
+	/* 7주차 볼류메트릭 연막: 프레임 상수 (Shaders1/Smoke.hlsl 의 cbSmoke 와 순서·크기가 같아야 한다) */
+	struct ENGINE_DLL SmokeVolumeGPU		// 32B
+	{
+		XMFLOAT3	Origin;			// 복셀 격자의 최소 모서리 (월드)
+		float	VoxelSize;
+		float	Growth;			// 0 → 1: 플러드 필 순위가 이보다 작은 복셀까지 채워졌다 (퍼지는 중)
+		float	Density;		// 1 → 0: 사라지는 중
+		float	Erosion;		// 0 → 1: 노이즈로 깎이는 정도 (사라질 때 커진다)
+		float	Slot;			// 복셀 텍스처 안 몇 번째 칸
+	};
+	struct ENGINE_DLL SmokeHoleGPU			// 32B. 선분 A-B 둘레 반지름 Radius 의 캡슐을 Strength 만큼 비운다
+	{
+		XMFLOAT3	A;
+		float	Radius;
+		XMFLOAT3	B;
+		float	Strength;
+	};
+	struct ENGINE_DLL SmokeConstants
+	{
+		SmokeVolumeGPU	Smokes[MAX_SMOKES];
+		SmokeHoleGPU	Holes[MAX_SMOKE_HOLES];
+		XMFLOAT3	BoundsMin;		UINT	SmokeCount;		// 레이가 이 상자 안에서만 걷는다 (연막들이 채운 복셀의 합집합)
+		XMFLOAT3	BoundsMax;		UINT	HoleCount;
+		XMFLOAT3	GridSize;		float	Time;
+		XMFLOAT2	HalfSize;		XMFLOAT2	InvHalfSize;	// 레이마칭 RT (화면 절반 해상도)
+		XMFLOAT3	NoiseOffset;	float	Extinction;		// 바람·상승으로 노이즈를 흘린다 / 밀도 1 일 때 m 당 소광 계수
+		XMFLOAT3	Albedo;			UINT	PointLightCount;
+		float	AmbientBoost;	float	SunBoost;		UINT	View;		float	Pad;	// View: F6 (0 보통, 1 복셀만)
+	};
+	static_assert(sizeof(SmokeConstants) == 32 * MAX_SMOKES + 32 * MAX_SMOKE_HOLES + 112, "SmokeConstants 크기가 Smoke.hlsl 과 달라짐");
+
 	/* GPU 주도 렌더링 2단계: ExecuteIndirect 인자 하나 (= 메시 하나를 N 개 인스턴스로 그리기). 56B
 	   커맨드 시그니처(CRenderer::Create_CommandSignatures)의 인자 순서와 똑같아야 한다. GPU 는 인자를 빈틈없이 이어서 읽는다.
 	   루트 상수(4B)를 맨 앞에 두면 C++ 은 VBV 안의 UINT64 때문에 4B 패딩을 넣어 어긋난다 → 8B 정렬인 VBV/IBV 를 앞에, DrawIndexed 는 반드시 마지막 */

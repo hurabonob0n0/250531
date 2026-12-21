@@ -483,7 +483,9 @@ void COfflineMatch::Update_AI(int iTank, float dt)
     const float px = XMVectorGetX(vPlayer) - T.vPos.x;
     const float pz = XMVectorGetZ(vPlayer) - T.vPos.z;
     const float fPlayerDist = sqrtf(px * px + pz * pz);
-    const bool isEngaging = isPlayerAlive && fPlayerDist < AI_FIRE_RANGE && !m_isRoundOver;
+    // 촬영용 실행 인자 -nofire: AI 가 조준·사격을 안 한다 (연막·포탄 터널 같은 연출을 죽지 않고 찍으려고)
+    static const bool s_isNoFire = wcsstr(GetCommandLineW(), L"-nofire") != nullptr;
+    const bool isEngaging = isPlayerAlive && fPlayerDist < AI_FIRE_RANGE && !m_isRoundOver && !s_isNoFire;
 
     const float fAimYaw = isEngaging ? YawDeg(px, pz) : T.fYaw;
     T.fTurretYaw = RotateToward(T.fTurretYaw, fAimYaw, AI_TURRET_RATE * dt);

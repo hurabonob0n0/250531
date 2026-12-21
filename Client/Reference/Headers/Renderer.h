@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "Component.h"
+#include <functional>
 
 BEGIN(Engine)
 
@@ -98,6 +99,14 @@ public:
 	/* 이번 프레임 풀을 누르는 것 (탱크). LateTick 에서 매 프레임 부른다. fTimeDelta 로 회복과 바람 시간을 진행한다 */
 	void Set_GrassStampers(const GrassStamper* pStampers, _uint count, float fTimeDelta);
 
+	/* 7주차 볼류메트릭 연막 (CS2 연막탄 방식). center = 터진 자리, groundHeight(x, z) = 지면 높이 (땅 밑 복셀은 막힌 칸).
+	   CPU 가 복셀 격자에서 다익스트라 플러드 필 → 채워지는 순서(순위)를 Texture3D 로 올린다.
+	   셰이더는 시간이 갈수록 순위가 작은 칸부터 채우고(퍼짐), 노이즈로 휘고 깎아서 레이마칭한다. 반환: 슬롯 (-1 실패) */
+	_int Spawn_Smoke(const _float3& center, const std::function<float(float, float)>& groundHeight);
+	/* 포탄이 지나간 선분 / 폭발 구(a == b) 둘레를 잠깐 비운다. id 가 같고 막 만든 구멍이면 이어 붙인다 (포탄 하나 = 구멍 하나). 연막 밖이면 무시 */
+	void Add_SmokeHole(unsigned long long id, const _float3& a, const _float3& b, float radius);
+	void Clear_Smokes();
+
 private:
 	vector<CRenderObject*> m_vRenderObjects[RG_END];
 	int PassNum = 2;
@@ -168,6 +177,34 @@ private:
 	float						m_GrassDeltaTime = 0.f;			// 이번 프레임 회복량 계산용 (Set_GrassStampers 가 넣고 Dispatch 가 0 으로)
 	float						m_GrassTime = 0.f;				// 바람 위상
 
+	/* 7주차 볼류메트릭 연막 */
+	struct SMOKE {
+		bool	Active = false;
+		float	SpawnTime = 0.f;							// m_GrassTime 기준
+		_float3	Origin{};									// 복셀 격자 최소 모서리 (월드)
+		_float3	BoundsMin{}, BoundsMax{};					// 채운 복셀 + 여유 (레이가 걷는 상자)
+		_uint	Filled = 0;
+	};
+	struct SMOKE_HOLE {
+		unsigned long long Id = 0;							// 포탄 하나 = 구멍 하나 (0 = 폭발처럼 한 번)
+		_float3	A{}, B{};
+		float	Radius = 0.f;
+		float	Start = -100.f, Time = -100.f;				// 처음 뚫은 시각 (반지름이 벌어짐), 마지막으로 늘린 시각 (다시 메워짐)
+	};
+	SMOKE						m_Smokes[MAX_SMOKES];
+	SMOKE_HOLE					m_SmokeHoles[MAX_SMOKE_HOLES];
+	ID3D12Resource*				m_SmokeVoxelTex = nullptr;		// Texture3D R16F (64 x 24 x 64·MAX_SMOKES): 플러드 필 순위 / 예산 (2 = 빈 칸)
+	ID3D12Resource*				m_SmokeVoxelUpload = nullptr;	// 업로드 힙: 슬롯마다 구역 (행 256B 정렬). 연막이 터질 때 CPU 가 쓴다
+	BYTE*						m_SmokeUploadMapped = nullptr;
+	D3D12_RESOURCE_STATES		m_SmokeVoxelState = D3D12_RESOURCE_STATE_COPY_DEST;
+	_uint						m_SmokeUploadMask = 0;			// 다음 Render() 에서 복사할 슬롯 (비트)
+	ID3D12Resource*				m_SmokeNoiseTex = nullptr;		// Texture3D RGBA8 128³, 반복되는 노이즈 (처음 한 번 Compute 로)
+	bool						m_SmokeNoiseReady = false;
+	class CRenderTarget*		m_SmokeTarget = nullptr;		// 절반 해상도 RGBA16F: rgb 산란광, a 투과율
+	_uint						m_SmokeActiveCount = 0;			// 상태 콘솔
+	float						m_LastSmokeFillMs = 0.f;		// 상태 콘솔: 마지막 플러드 필 CPU 시간
+	_uint						m_LastSmokeFilled = 0;
+
 private:
 	class CGameInstance* m_GameInstance;
 
@@ -192,6 +229,10 @@ private:
 	void Bind_GrassParams();		// 6주차: DefaultRS slot 16 지면 상수, slot 17 눌림 맵, slot 18 바퀴 자국 맵 (메인 패스 시작에 한 번)
 	void Create_TrackMarkMap();		// 6주차: 바퀴 자국 텍스처 + SRV/UAV (Set_GrassField 에서)
 	void Dispatch_TrackMarks();		// 6주차: 탱크마다 차체 둘레 사각형만 Dispatch → 궤도 밑 텍셀에 자국
+	bool Create_SmokeResources();	// 7주차: 처음 연막이 터질 때 복셀·노이즈 텍스처, 업로드 버퍼, 절반 해상도 RT
+	void Prepare_Smoke();			// 7주차: 노이즈 생성(한 번) + 새 연막 복셀 복사. 컬링 다음, 그래픽 패스 전
+	void Render_Smoke(UINT pointLightCount);	// 7주차: 레이마칭(절반 해상도) → 깊이 맞춰 HDR RT 에 합성. 스카이 다음, 반투명 전
+	void Release_Smoke();
 	void Bind_ObjectBuffer();		// DefaultRS slot 12: this frame object buffer, slot 13: object base = 0, slot 14: track deform buffer
 	void Bind_DefaultRS_for_MainPass();	// DefaultRS + PassCB(0) + shadow map + texture table + debug mode
 	void Bind_TrackRig();				// DefaultRS slot 11: tank track rig buffer (TrackLinkMove in Common.hlsl)

@@ -331,6 +331,71 @@ CRootSignature* CRootSignature::CreateCullDebugRootSignature()
 }
 
 // 풀 눌림 맵 Compute (6주차, Shaders1/Trample.hlsl). 맵 전체를 회복시키고 탱크 발자국을 찍는다
+// 7주차 볼류메트릭 연막. 레이마칭(절반 해상도)과 합성(전체 해상도) 두 패스가 같이 쓴다
+// slot 1, 2 는 DefaultRS 와 같게 둬서 Set_CurrentFramePBMats(0) (PassCB = slot 1, 머티리얼 = slot 2) 를 그대로 쓴다
+CRootSignature* CRootSignature::CreateSmokeRootSignature()
+{
+	Push(D3D12_ROOT_PARAMETER_TYPE_CBV, 0, 3, D3D12_SHADER_VISIBILITY_ALL);						// slot 0: b0 space3 연막 상수 (FrameResource m_SmokeCB)
+	Push(D3D12_ROOT_PARAMETER_TYPE_CBV, 1, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 1: b1 PassCB (카메라, 역 ViewProj, 조명, 그림자 행렬)
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 0, 1, D3D12_SHADER_VISIBILITY_ALL);						// slot 2: t0 space1 머티리얼 (안 쓰지만 자리 맞춤)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, 3, 1, D3D12_SHADER_VISIBILITY_PIXEL);			// slot 3: t0 space3 복셀 (Texture3D, 플러드 필 순위)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3, 1, D3D12_SHADER_VISIBILITY_PIXEL);			// slot 4: t1 space3 노이즈 (Texture3D RGBA8)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 3, 1, D3D12_SHADER_VISIBILITY_PIXEL);			// slot 5: t2 space3 씬 깊이
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 3, 1, D3D12_SHADER_VISIBILITY_PIXEL);			// slot 6: t3 space3 레이마칭 결과 (합성 패스)
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 3, 0, D3D12_SHADER_VISIBILITY_PIXEL, 1);		// slot 7: b3 점광원 개수 (Common.hlsl cbPointLights)
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 2, 1, D3D12_SHADER_VISIBILITY_PIXEL);					// slot 8: t2 space1 점광원 (머즐 플래시·폭발이 연기를 비춘다)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 1, D3D12_SHADER_VISIBILITY_PIXEL);			// slot 9: t1 그림자맵 (나무·탱크 그림자가 연기 속에 빛줄기로)
+
+	auto staticSamplers = GetStaticSamplers();
+	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
+	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());
+	rootSignatureDesc.pParameters		= mParams.data();
+	rootSignatureDesc.NumStaticSamplers = static_cast<UINT>(staticSamplers.size());
+	rootSignatureDesc.pStaticSamplers	= staticSamplers.data();
+	rootSignatureDesc.Flags				= D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+	ID3DBlob* signatureBlob = nullptr;
+	ID3DBlob* errBlob = nullptr;
+	HRESULT hr = D3D12SerializeRootSignature(&rootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signatureBlob, &errBlob);
+	if (errBlob)
+		OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
+	if (SUCCEEDED(hr))
+		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
+	else
+		MSG_BOX("Failed to Serialize : Smoke RootSignature");
+
+	Safe_Release(signatureBlob);
+	Safe_Release(errBlob);
+	return this;
+}
+
+CRootSignature* CRootSignature::CreateSmokeNoiseRootSignature()
+{
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 0, D3D12_SHADER_VISIBILITY_ALL, 4);		// slot 0: b0 한 변 크기
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 0, 0, 1, D3D12_SHADER_VISIBILITY_ALL);				// slot 1: u0 노이즈 (RWTexture3D)
+
+	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
+	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());
+	rootSignatureDesc.pParameters		= mParams.data();
+	rootSignatureDesc.NumStaticSamplers = 0;
+	rootSignatureDesc.pStaticSamplers	= nullptr;
+	rootSignatureDesc.Flags				= D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+	ID3DBlob* signatureBlob = nullptr;
+	ID3DBlob* errBlob = nullptr;
+	HRESULT hr = D3D12SerializeRootSignature(&rootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signatureBlob, &errBlob);
+	if (errBlob)
+		OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
+	if (SUCCEEDED(hr))
+		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
+	else
+		MSG_BOX("Failed to Serialize : SmokeNoise RootSignature");
+
+	Safe_Release(signatureBlob);
+	Safe_Release(errBlob);
+	return this;
+}
+
 CRootSignature* CRootSignature::CreateTrampleRootSignature()
 {
 	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 0, D3D12_SHADER_VISIBILITY_ALL, 8);	// slot 0: b0 맵 원점·텍셀 크기·폭, dt, 회복 속도, 누르는 것 수, 초기화

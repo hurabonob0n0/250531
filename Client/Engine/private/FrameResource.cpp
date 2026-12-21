@@ -31,6 +31,7 @@ void CFrameResource::Initialize(ID3D12Device* device)
 
     // Week 6 grass: things that flatten the grass this frame (tanks), read by the trample CS
     m_GrassStamperBuffer = CUploadBuffer<GrassStamper>::Create(device, MAX_GRASS_STAMPERS, false);
+    m_SmokeCB = CUploadBuffer<SmokeConstants>::Create(device, 1, true);
 
     const CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT);
     const CD3DX12_RESOURCE_DESC argDesc = CD3DX12_RESOURCE_DESC::Buffer(
@@ -126,6 +127,7 @@ void CFrameResource::Free()
     Safe_Release(m_TrackDeformBuffer);
     Safe_Release(m_CullInstanceBuffer);
     Safe_Release(m_GrassStamperBuffer);
+    Safe_Release(m_SmokeCB);
     Safe_Release(m_GpuArgBuffer);
     Safe_Release(m_VisibleBuffer);
     Safe_Release(m_CullFlagBuffer);

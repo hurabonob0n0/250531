@@ -101,6 +101,16 @@
 #define TRACK_MAP_SIZE          3072    // 바퀴 자국 맵 한 변 텍셀 (풀 눌림 맵과 같은 600m 를 덮는다 → 약 0.2m 텍셀)
 #define TRACK_MAP_FORMAT        DXGI_FORMAT_R16G16B16A16_FLOAT    // x 진하기, yz 탱크 진행 방향, w 찍은 시각(초)
 
+// 7주차 볼류메트릭 연막 (CS2 방식: 복셀 플러드 필 + 레이마칭)
+#define MAX_SMOKES              4           // 동시에 떠 있는 연막 수. 복셀 텍스처를 z 방향으로 4칸 쌓는다
+#define SMOKE_GRID_X            64          // 연막 하나의 복셀 격자 (x, y=높이, z)
+#define SMOKE_GRID_Y            24
+#define SMOKE_GRID_Z            64
+#define SMOKE_VOXEL_SIZE        0.5f        // 복셀 한 칸 (m) → 격자 32 x 12 x 32 m
+#define SMOKE_VOXEL_BUDGET      14000       // 연막 하나가 채우는 복셀 수 (부피 1,750 m^3). 막힌 곳이 있으면 열린 쪽으로 더 퍼진다
+#define SMOKE_NOISE_SIZE        128         // 반복되는 3D 노이즈 한 변
+#define MAX_SMOKE_HOLES         16          // 포탄·폭발이 뚫은 구멍 (캡슐)
+
 #define RTV_ENGINE_RESERVED     8
 
 // 엔진 전용 RTV 칸 번호 (0 ~ RTV_ENGINE_RESERVED-1, 백버퍼 뒤 위치)

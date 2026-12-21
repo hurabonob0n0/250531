@@ -38,6 +38,7 @@ public:
     CPSO* SetNoDepthStencil();               // no DSV bound (bloom passes): DSVFormat UNKNOWN, depth off
     CPSO* SetRTVFormats(UINT count, const DXGI_FORMAT* formats);  // MRT (G-Buffer pass)
     CPSO* set_Blend_Additive();              // dest + src (light accumulation)
+    CPSO* set_Blend_Transmittance();         // src.rgb + dest * src.a (volumetric: rgb = in-scattered light, a = transmittance)
 
     // Compute PSO (GPU-driven step 3): only a root signature and a compute shader. Use instead of Create_PSO
     CPSO* Create_ComputePSO(ID3D12RootSignature* RS, CShader* CS);

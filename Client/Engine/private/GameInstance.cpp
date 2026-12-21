@@ -42,7 +42,9 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_RootSignatureMgr->Register("DeferredLightingRS", CRootSignature::Create()->CreateDeferredLightingRootSignature());
 	m_RootSignatureMgr->Register("CullRS", CRootSignature::Create()->CreateCullRootSignature());	// GPU 주도 렌더링 3단계 (compute)
 	m_RootSignatureMgr->Register("CullDebugRS", CRootSignature::Create()->CreateCullDebugRootSignature());	// 3단계 경계 구 디버그 보기
-	m_RootSignatureMgr->Register("TrampleRS", CRootSignature::Create()->CreateTrampleRootSignature());	// 6주차 풀 눌림 맵 (compute)
+	m_RootSignatureMgr->Register("TrampleRS", CRootSignature::Create()->CreateTrampleRootSignature());
+	m_RootSignatureMgr->Register("SmokeRS", CRootSignature::Create()->CreateSmokeRootSignature());			// 7주차 볼류메트릭 연막
+	m_RootSignatureMgr->Register("SmokeNoiseRS", CRootSignature::Create()->CreateSmokeNoiseRootSignature());	// 7주차 연막 노이즈 (compute, 한 번)	// 6주차 풀 눌림 맵 (compute)
 
 	//ShaderMgr
 	m_ShaderMgr = CShader_Mgr::Get_Instance();
@@ -122,6 +124,14 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		m_ShaderMgr->AddShader("TrampleCS", CShader::ST_CS, L"../bin/Shaders1/Trample.hlsl", nullptr);
 		static const D3D_SHADER_MACRO trackDefines[] = { { "TRACK_MARKS", "1" }, { nullptr, nullptr } };
 		m_ShaderMgr->AddShader("TrackMarkCS", CShader::ST_CS, L"../bin/Shaders1/Trample.hlsl", trackDefines);	// 바퀴 자국 찍기
+	}
+	{
+		// 7주차 볼류메트릭 연막
+		static const D3D_SHADER_MACRO compositeDefines[] = { { "SMOKE_COMPOSITE", "1" }, { nullptr, nullptr } };
+		m_ShaderMgr->AddShader("SmokeVS", CShader::ST_VS, L"../bin/Shaders1/Smoke.hlsl", nullptr);
+		m_ShaderMgr->AddShader("SmokePS", CShader::ST_PS, L"../bin/Shaders1/Smoke.hlsl", nullptr);
+		m_ShaderMgr->AddShader("SmokeCompositePS", CShader::ST_PS, L"../bin/Shaders1/Smoke.hlsl", compositeDefines);
+		m_ShaderMgr->AddShader("SmokeNoiseCS", CShader::ST_CS, L"../bin/Shaders1/SmokeNoise.hlsl", nullptr);
 	}
 
 	//PSOMgr
@@ -454,6 +464,29 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 		// 바퀴 자국 맵 (Compute, 같은 RS)
 		m_PSOMgr->AddPSO("TrackMarkPSO", CPSO::Create()->Create_ComputePSO(
 			m_RootSignatureMgr->Get("TrampleRS"), m_ShaderMgr->GetShaderObj("TrackMarkCS")));
+
+		// 7주차 볼류메트릭 연막: (1) 레이마칭 → 절반 해상도 RT (rgb 산란광, a 투과율)  (2) 깊이 맞춰 올려서 HDR RT 에 합성
+		m_PSOMgr->AddPSO("SmokeRaymarchPSO", CPSO::Create()->
+			SetNoInputLayout()->
+			SetVS(m_ShaderMgr->GetShaderObj("SmokeVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("SmokePS"))->
+			SetRS(m_RootSignatureMgr->Get("SmokeRS"))->
+			SetRTVFormat(HDR_FORMAT)->
+			SetNoDepthStencil()->
+			set_Cull_None()->
+			Create_PSO());
+		m_PSOMgr->AddPSO("SmokeCompositePSO", CPSO::Create()->
+			SetNoInputLayout()->
+			SetVS(m_ShaderMgr->GetShaderObj("SmokeVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("SmokeCompositePS"))->
+			SetRS(m_RootSignatureMgr->Get("SmokeRS"))->
+			SetRTVFormat(HDR_FORMAT)->
+			SetNoDepthStencil()->
+			set_Cull_None()->
+			set_Blend_Transmittance()->
+			Create_PSO());
+		m_PSOMgr->AddPSO("SmokeNoisePSO", CPSO::Create()->Create_ComputePSO(
+			m_RootSignatureMgr->Get("SmokeNoiseRS"), m_ShaderMgr->GetShaderObj("SmokeNoiseCS")));
 	}
 
 	//Renderer

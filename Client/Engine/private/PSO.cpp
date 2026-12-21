@@ -227,6 +227,24 @@ CPSO* CPSO::SetRTVFormats(UINT count, const DXGI_FORMAT* formats)
 }
 
 // 가산 블렌딩: 결과 = 이미 있는 색 + 새 색. 점광원마다 따로 그려서 HDR RT 에 빛을 쌓을 때 쓴다
+// 볼류메트릭 합성: 결과 = 연기가 산란한 빛 + 뒤의 씬 x 투과율. 셰이더가 a 에 '불투명도'가 아니라 '투과율'을 쓰므로 DestBlend = SRC_ALPHA
+CPSO* CPSO::set_Blend_Transmittance()
+{
+    D3D12_RENDER_TARGET_BLEND_DESC blenddesc{};
+    blenddesc.BlendEnable = TRUE;
+    blenddesc.LogicOpEnable = FALSE;
+    blenddesc.SrcBlend = D3D12_BLEND_ONE;
+    blenddesc.DestBlend = D3D12_BLEND_SRC_ALPHA;
+    blenddesc.BlendOp = D3D12_BLEND_OP_ADD;
+    blenddesc.SrcBlendAlpha = D3D12_BLEND_ZERO;
+    blenddesc.DestBlendAlpha = D3D12_BLEND_ONE;
+    blenddesc.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    blenddesc.LogicOp = D3D12_LOGIC_OP_NOOP;
+    blenddesc.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    m_PsoDesc.BlendState.RenderTarget[0] = blenddesc;
+    return this;
+}
+
 CPSO* CPSO::set_Blend_Additive()
 {
     D3D12_RENDER_TARGET_BLEND_DESC blenddesc{};

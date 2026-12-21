@@ -164,6 +164,7 @@ void CTank::Tick(float fTimeDelta)
 {
 	if (_myPlayer) {
 		Update_TestPointLights();
+		Update_SmokeThrow();
 		UpdateAirDropCooldown(fTimeDelta);
 		_shootTimer += fTimeDelta;
 
@@ -1671,6 +1672,29 @@ void CTank::Shoot_Offline()
 	난수 씨앗이 고정이라 같은 자리에서 누르면 매번 같은 배치 → Forward / Deferred(풀스크린) / Deferred(영역) 를
 	L 키로 바꿔 가며 같은 조건으로 PIX 측정을 할 수 있다
 ----------------------------------------------------------------------------*/
+/*----------------------------------------------------------------------------
+	7주차 연막탄 (E 키): 탱크 앞 22m 지면에 터진다.
+	렌더러가 그 둘레 복셀에서 플러드 필(지형에 막히면 열린 쪽으로) → 매 프레임 볼류메트릭 레이마칭
+----------------------------------------------------------------------------*/
+void CTank::Update_SmokeThrow()
+{
+	if (!m_GameInstance->Key_Down('E'))
+		return;
+	CTerrain* pTerrain = dynamic_cast<CTerrain*>(m_GameInstance->GetGameObject("Terrain", 0));
+	if (pTerrain == nullptr)
+		return;
+
+	const float SMOKE_THROW_DISTANCE = 22.f;
+	const _vector vPos = m_TransformCom->Get_State(CTransform::STATE_POSITION);
+	const _vector vLook = XMVector3Normalize(XMVectorSetY(m_TransformCom->Get_State(CTransform::STATE_LOOK), 0.f));
+	_float3 center;
+	XMStoreFloat3(&center, XMVectorAdd(vPos, XMVectorScale(vLook, SMOKE_THROW_DISTANCE)));
+	center.y = pTerrain->Get_Terrain_Heights(center.x, center.z);
+
+	m_GameInstance->Get_MainRenderer()->Spawn_Smoke(center,
+		[pTerrain](float x, float z) { return pTerrain->Get_Terrain_Heights(x, z); });
+}
+
 void CTank::Update_TestPointLights()
 {
 	if (!m_GameInstance->Key_Down('P'))

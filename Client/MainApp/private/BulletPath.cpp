@@ -31,6 +31,8 @@ HRESULT CBulletPath::Initialize(void* pArg)
 	m_Dir = Info->Dir * 150.f;
 	m_Pos1 = Info->Pos;
 	m_Pos2 = Info->Pos;
+	static unsigned long long s_NextSmokeHoleId = 1;
+	m_SmokeHoleId = s_NextSmokeHoleId++;
 	XMMATRIX mat = XMMatrixTranslation(XMVectorGetX(Info->Pos), XMVectorGetY(Info->Pos), XMVectorGetZ(Info->Pos));
 
 	__super::Initialize(&mat);
@@ -51,7 +53,17 @@ void CBulletPath::Tick(float fTimeDelta)
 
 	m_fYSpeed -= 6.8 * fTimeDelta;
 
+	const XMVECTOR vPrev = m_Pos2;
 	m_Pos2 += m_Dir * fTimeDelta + XMVectorSet(0.f, m_fYSpeed * fTimeDelta, 0.f, 0.f);
+
+	// 7주차: 연막을 지나가면 지나간 선분 둘레를 잠깐 비운다 (연막 밖이면 렌더러가 무시, 같은 포탄은 터널 하나로 이어 붙인다)
+	if (!isCollision)
+	{
+		_float3 a, b;
+		XMStoreFloat3(&a, vPrev);
+		XMStoreFloat3(&b, m_Pos2);
+		m_GameInstance->Get_MainRenderer()->Add_SmokeHole(m_SmokeHoleId, a, b, 1.3f);
+	}
 
 
 
@@ -315,6 +327,11 @@ void CBulletPath::Spawn_Explosion(_fvector vPos)
 	_matrix Hit_Matrix = XMMatrixIdentity();
 	Hit_Matrix.r[3] = XMVectorSetW(vPos, 1.f);
 	CGameInstance::Get_Instance()->AddObject("Effect", "Effect", &Hit_Matrix);
+
+	// 7주차: 폭발이 연막을 밀어낸다 (반지름 5.5m 구멍, 3초 동안 다시 메워짐)
+	_float3 blast;
+	XMStoreFloat3(&blast, vPos);
+	CGameInstance::Get_Instance()->Get_MainRenderer()->Add_SmokeHole(0, blast, blast, 5.5f);
 
 	auto* FM = FMOD_Manager::Get_Instance();
 	AudioVec3 p{ XMVectorGetX(vPos), XMVectorGetY(vPos), XMVectorGetZ(vPos) };
