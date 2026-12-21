@@ -838,12 +838,17 @@ void CRenderer::Render()
 
 #pragma region ShadowPass
     m_GameInstance->Reset_CommandList_and_Allocator(m_GameInstance->GetPSO("ShadowPSO"));
+    Read_GpuTimers();           // 8주차: 이 프레임 칸에 남은 3프레임 전 GPU 시간
+    Begin_GpuTimer(GT_FRAME);
+    Begin_GpuTimer(GT_COMPUTE);
     Upload_StaticBuffers();     // 6주차: 정적 버퍼를 새로 만든 프레임에만 스테이징 → Default 힙 복사
     Dispatch_Culling();         // 3단계: 그래픽 패스보다 먼저 GPU 가 보이는 인스턴스만 인자 버퍼에 남긴다 (PSO 는 바로 아래서 다시 건다)
     Dispatch_GrassTrample();    // 6주차: 풀 눌림 맵 회복 + 탱크 발자국 (풀 VS 가 읽기 전에)
     Prepare_Smoke();            // 7주차: 연막 노이즈(처음 한 번) + 새로 터진 연막의 복셀 복사
+    End_GpuTimer(GT_COMPUTE);
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ShadowPSO"));
     BeginGpuEvent(m_CommandList, L"Shadow");
+    Begin_GpuTimer(GT_SHADOW);
     m_GameInstance->Set_DescriptorHeap();
     m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("DefaultRS"));
     m_GameInstance->Set_CurrentFramePBMats(1);
@@ -871,6 +876,7 @@ void CRenderer::Render()
     m_GameInstance->Set_ShadowPass(false);
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(m_GameInstance->m_ShadowMap->m_Resource,
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_GENERIC_READ));
+    End_GpuTimer(GT_SHADOW);
     EndGpuEvent(m_CommandList);
 #pragma endregion ShadowPass
 
@@ -899,6 +905,7 @@ void CRenderer::Render()
     Render_CullDebug();         // Z 키: 컬링 경계 구 / Q 키로 고정한 절두체 (HDR RT 에 선으로)
 
     BeginGpuEvent(m_CommandList, L"PostProcess (Bloom + Tonemap)");
+    Begin_GpuTimer(GT_POST);
 
     // 2) HDR RT 를 다 그렸으니 셰이더가 읽을 수 있는 상태로 (RENDER_TARGET → PIXEL_SHADER_RESOURCE)
     pHDR->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -975,9 +982,11 @@ void CRenderer::Render()
         m_CommandList->SetGraphicsRootDescriptorTable(0, pBloomA->Get_SRV());
     }
     m_CommandList->DrawInstanced(3, 1, 0, 0);
+    End_GpuTimer(GT_POST);
     EndGpuEvent(m_CommandList);
 
     // 4-1) G-Buffer 썸네일 (H 키, Deferred 경로만)
+    Begin_GpuTimer(GT_UI);
     if (ShowGBufferThumbnails && RenderPath != RP_FORWARD)
         Render_GBufferThumbnails();
 
@@ -986,6 +995,9 @@ void CRenderer::Render()
     Bind_DefaultRS_for_MainPass();
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("UIPSO"));
     Render_UI();
+    End_GpuTimer(GT_UI);
+    End_GpuTimer(GT_FRAME);
+    Resolve_GpuTimers();        // Present 가 커맨드 리스트를 닫기 전에
     
     // [측정] Present 직전까지가 CPU 작업 (Present 안의 ExecuteCommandLists·스왑 대기는 뺀다)
     if (s_QpcFreq.QuadPart != 0 && s_FrameCpuStart.QuadPart != 0)
@@ -1144,6 +1156,7 @@ void CRenderer::Render_Scene_Forward()
     D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_GameInstance->DepthStencilView();
     m_CommandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
     m_CommandList->OMSetRenderTargets(1, &hdrRtv, true, &dsv);
+    Begin_GpuTimer(GT_SCENE);
 
     Bind_DefaultRS_for_MainPass();
 
@@ -1167,7 +1180,9 @@ void CRenderer::Render_Scene_Forward()
     Render_Instanced(IP_SKINNED, IPASS_MAIN);
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GrassPSO"));            // 6주차 풀숲
     Render_Instanced(IP_GRASS, IPASS_MAIN);
+    End_GpuTimer(GT_SCENE);
 
+    Begin_GpuTimer(GT_TRANSPARENT);         // Forward: 연기 + 반투명 (스카이는 위 씬 안)
     if (DebugMode == 0)
         Render_Smoke(PointLightCount);      // 7주차: 불투명·스카이 다음, 반투명 전
 
@@ -1176,6 +1191,7 @@ void CRenderer::Render_Scene_Forward()
 
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BulletPathPSO"));
     Render_BulletPath();
+    End_GpuTimer(GT_TRANSPARENT);
 }
 
 // [Deferred]
@@ -1199,6 +1215,7 @@ void CRenderer::Render_Scene_Deferred()
         gbufferRtv[i] = ppGBuffer[i]->Get_RTV();
     }
     BeginGpuEvent(m_CommandList, L"Deferred G-Buffer");
+    Begin_GpuTimer(GT_SCENE);
     m_GameInstance->Set_ViewPort_and_ScissorRect();
     m_CommandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
     // RTV 4개 = PS 의 SV_Target0~3. 칸이 연속이 아니어도 되게 배열로 넘긴다 (RTsSingleHandleToDescriptorRange = FALSE)
@@ -1223,6 +1240,7 @@ void CRenderer::Render_Scene_Deferred()
     Render_Instanced(IP_SKINNED, IPASS_MAIN);
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("GBufferGrassPSO"));     // 6주차 풀숲
     Render_Instanced(IP_GRASS, IPASS_MAIN);
+    End_GpuTimer(GT_SCENE);
     EndGpuEvent(m_CommandList);
 
     // (2) 라이팅 패스 -----------------------------------------------------------
@@ -1233,6 +1251,7 @@ void CRenderer::Render_Scene_Deferred()
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
 
     BeginGpuEvent(m_CommandList, L"Deferred Lighting (directional)");
+    Begin_GpuTimer(GT_LIGHTING);
     pHDR->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
     pHDR->Bind_as_Output(m_CommandList);    // 화면 전체를 덮어쓰므로 Clear 불필요
 
@@ -1267,12 +1286,14 @@ void CRenderer::Render_Scene_Deferred()
         m_CommandList->SetPipelineState(m_GameInstance->GetPSO("DeferredPointLightPSO"));
         m_CommandList->DrawInstanced(6, PointLightCount, 0, 0);
     }
+    End_GpuTimer(GT_LIGHTING);
 
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE));
 
     // (3) Forward: 스카이 + 반투명 ----------------------------------------------
     CScopedGpuEvent gpuEvent(m_CommandList, L"Sky + Transparent (forward)");
+    Begin_GpuTimer(GT_TRANSPARENT);         // Deferred: 스카이 + 연기 + 반투명
     // 기하 패스가 남긴 깊이를 그대로 쓴다 → 스카이(LESS_EQUAL, 깊이 1)는 아무것도 안 그려진 픽셀에만, 반투명은 불투명 물체 뒤에서 가려진다
     D3D12_CPU_DESCRIPTOR_HANDLE hdrRtv = pHDR->Get_RTV();
     m_CommandList->OMSetRenderTargets(1, &hdrRtv, true, &dsv);
@@ -1300,6 +1321,7 @@ void CRenderer::Render_Scene_Deferred()
             Safe_Release(pGameObject);
         m_vRenderObjects[RG_BULLETPATH].clear();
     }
+    End_GpuTimer(GT_TRANSPARENT);
 }
 
 // G-Buffer 썸네일: 백버퍼 왼쪽 위에 알베도 | 노멀 | 광택 | 발광 | 깊이 를 화면 1/8 크기로 차례대로
@@ -1399,6 +1421,15 @@ void CRenderer::Update_StatusConsole()
         s_SumCpuMs = s_SumRenderMs = s_SumBuildMs = 0.0;
         s_TimedFrames = 0;
     }
+    if (m_GpuTimerSamples > 0)  // 8주차 GPU 타이머 평균
+    {
+        for (int i = 0; i < GT_END; ++i)
+        {
+            m_GpuTimerAvgMs[i] = m_GpuTimerSumMs[i] / m_GpuTimerSamples;
+            m_GpuTimerSumMs[i] = 0.0;
+        }
+        m_GpuTimerSamples = 0;
+    }
 
     static const wchar_t* pathNames[RP_END] = { L"Forward", L"Deferred (풀스크린 루프: 모든 픽셀이 모든 점광원)", L"Deferred (조명 영역: 점광원마다 화면 사각형)" };
     static const wchar_t* debugNames[7] = { L"0 조명 결과", L"1 노멀", L"2 그림자", L"3 알베도", L"4 광택", L"5 발광", L"6 깊이" };
@@ -1440,7 +1471,15 @@ void CRenderer::Update_StatusConsole()
         swprintf_s(lines[n++], L" [측정] %s", s_MeasureText.c_str());
     if (!s_MeasureText2.empty())
         swprintf_s(lines[n++], L" [측정] %s", s_MeasureText2.c_str());
-    swprintf_s(lines[n++], L" 프레임                       : %.2f ms  (%.0f fps, CPU+GPU 합. 경로별 GPU 시간은 PIX 로)", msPerFrame, 1000.0 / msPerFrame);
+    swprintf_s(lines[n++], L" 프레임                       : %.2f ms  (%.0f fps)", msPerFrame, 1000.0 / msPerFrame);
+    if (m_TimestampHeap != nullptr)
+    {
+        const double* g = m_GpuTimerAvgMs;
+        swprintf_s(lines[n++], L" [GPU ms] 전체 %.2f = 컴퓨트 %.2f | 그림자 %.2f | 씬 %.2f | 라이팅 %.2f | SSAO %.2f",
+            g[GT_FRAME], g[GT_COMPUTE], g[GT_SHADOW], g[GT_SCENE], g[GT_LIGHTING], g[GT_SSAO]);
+        swprintf_s(lines[n++], L"          스카이·반투명 %.2f (연기 %.2f 포함) | 후처리 %.2f | 썸네일·UI %.2f",
+            g[GT_TRANSPARENT], g[GT_SMOKE], g[GT_POST], g[GT_UI]);
+    }
 
     std::vector<std::wstring> allLines(lines, lines + n);
 
@@ -1500,6 +1539,125 @@ void CRenderer::Mark_FrameCpuStart()
         QueryPerformanceFrequency(&s_QpcFreq);
     QueryPerformanceCounter(&s_FrameCpuStart);
 }
+
+#pragma region GpuTimer
+/*----------------------------------------------------------------------------
+	8주차 GPU 타이머: PIX 없이 패스별 GPU 시간을 상태 콘솔에 띄운다 (전/후 비교용)
+	- EndQuery(TIMESTAMP) 는 그 지점까지 앞선 GPU 작업이 끝난 시각을 쓴다. 타이머 하나 = 쿼리 2개 (시작, 끝)
+	- Present 직전에 이번 프레임 칸의 쿼리를 읽기 전용(READBACK) 버퍼로 Resolve 한다
+	- 같은 프레임 리소스를 다시 쓸 때는 BeginFrame 이 펜스로 기다려 둔 뒤라 그 칸의 결과가 이미 다 써져 있다
+	  → Map 해도 GPU 를 기다리지 않는다 (결과는 3프레임 늦다)
+----------------------------------------------------------------------------*/
+void CRenderer::Create_GpuTimers()
+{
+    const UINT queryCount = g_NumFrameResources * GT_END * 2;
+
+    D3D12_QUERY_HEAP_DESC heapDesc{};
+    heapDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    heapDesc.Count = queryCount;
+    if (FAILED(m_Device->CreateQueryHeap(&heapDesc, IID_PPV_ARGS(&m_TimestampHeap))))
+    {
+        m_TimestampHeap = nullptr;
+        return;
+    }
+
+    const CD3DX12_HEAP_PROPERTIES readbackHeap(D3D12_HEAP_TYPE_READBACK);
+    const CD3DX12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Buffer(static_cast<UINT64>(queryCount) * sizeof(UINT64));
+    if (FAILED(m_Device->CreateCommittedResource(&readbackHeap, D3D12_HEAP_FLAG_NONE, &desc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_TimestampReadback))))
+    {
+        Safe_Release(m_TimestampHeap);
+        return;
+    }
+
+    if (FAILED(m_GameInstance->Get_CommandQueue()->GetTimestampFrequency(&m_TimestampFreq)) || m_TimestampFreq == 0)
+    {
+        Safe_Release(m_TimestampReadback);
+        Safe_Release(m_TimestampHeap);
+    }
+}
+
+void CRenderer::Read_GpuTimers()
+{
+    m_GpuTimerUsed = 0;
+    if (m_TimestampHeap == nullptr)
+    {
+        Create_GpuTimers();
+        if (m_TimestampHeap == nullptr)
+            return;
+    }
+
+    // 이번 프레임 리소스가 몇 번 칸인지 (처음 보는 포인터면 빈 칸에 등록)
+    const void* key = m_GameInstance->Get_Current_FrameResource();
+    _uint slot = 0;
+    for (; slot < g_NumFrameResources; ++slot)
+    {
+        if (m_GpuTimerFrameKeys[slot] == key)
+            break;
+        if (m_GpuTimerFrameKeys[slot] == nullptr)
+        {
+            m_GpuTimerFrameKeys[slot] = key;
+            break;
+        }
+    }
+    if (slot >= g_NumFrameResources)
+        slot = 0;
+    m_GpuTimerSlot = slot;
+
+    if (!m_GpuTimerPending[slot])
+        return;
+    m_GpuTimerPending[slot] = false;
+
+    const SIZE_T first = static_cast<SIZE_T>(slot) * GT_END * 2;
+    const D3D12_RANGE readRange = { first * sizeof(UINT64), (first + GT_END * 2) * sizeof(UINT64) };
+    UINT64* pData = nullptr;
+    if (FAILED(m_TimestampReadback->Map(0, &readRange, reinterpret_cast<void**>(&pData))))
+        return;
+    const UINT64* t = pData + first;
+    for (int i = 0; i < GT_END; ++i)
+    {
+        const UINT64 begin = t[i * 2], end = t[i * 2 + 1];
+        const double ms = (end > begin) ? static_cast<double>(end - begin) * 1000.0 / static_cast<double>(m_TimestampFreq) : 0.0;
+        m_GpuTimerSumMs[i] += ms;
+    }
+    ++m_GpuTimerSamples;
+    const D3D12_RANGE noWrite = { 0, 0 };
+    m_TimestampReadback->Unmap(0, &noWrite);
+}
+
+void CRenderer::Begin_GpuTimer(GPU_TIMER t)
+{
+    if (m_TimestampHeap == nullptr)
+        return;
+    m_GpuTimerUsed |= (1u << t);
+    m_CommandList->EndQuery(m_TimestampHeap, D3D12_QUERY_TYPE_TIMESTAMP, (m_GpuTimerSlot * GT_END + t) * 2);
+}
+
+void CRenderer::End_GpuTimer(GPU_TIMER t)
+{
+    if (m_TimestampHeap == nullptr || (m_GpuTimerUsed & (1u << t)) == 0)
+        return;
+    m_CommandList->EndQuery(m_TimestampHeap, D3D12_QUERY_TYPE_TIMESTAMP, (m_GpuTimerSlot * GT_END + t) * 2 + 1);
+}
+
+void CRenderer::Resolve_GpuTimers()
+{
+    if (m_TimestampHeap == nullptr)
+        return;
+    const UINT first = m_GpuTimerSlot * GT_END * 2;
+    // 이번 프레임에 안 지나간 패스(Forward 의 라이팅 등)도 시작=끝으로 써 둔다. 한 번도 안 쓴 쿼리를 Resolve 하면 Debug Layer 오류
+    for (int i = 0; i < GT_END; ++i)
+    {
+        if (m_GpuTimerUsed & (1u << i))
+            continue;
+        m_CommandList->EndQuery(m_TimestampHeap, D3D12_QUERY_TYPE_TIMESTAMP, first + i * 2);
+        m_CommandList->EndQuery(m_TimestampHeap, D3D12_QUERY_TYPE_TIMESTAMP, first + i * 2 + 1);
+    }
+    m_CommandList->ResolveQueryData(m_TimestampHeap, D3D12_QUERY_TYPE_TIMESTAMP, first, GT_END * 2,
+        m_TimestampReadback, static_cast<UINT64>(first) * sizeof(UINT64));
+    m_GpuTimerPending[m_GpuTimerSlot] = true;
+}
+#pragma endregion
 
 void CRenderer::Render_Priority()
 {
@@ -2289,6 +2447,7 @@ void CRenderer::Render_Smoke(UINT pointLightCount)
     pFrame->m_SmokeCB->CopyData(0, cb);
 
     CScopedGpuEvent gpuEvent(m_CommandList, L"Volumetric Smoke");
+    Begin_GpuTimer(GT_SMOKE);
     ID3D12Resource* pDepth = m_GameInstance->Get_DepthStencilBuffer();
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));     // 레이를 불투명 물체 앞에서 멈춘다
@@ -2327,6 +2486,7 @@ void CRenderer::Render_Smoke(UINT pointLightCount)
     Bind_DefaultRS_for_MainPass();
     static const _uint skyTexIndex = m_GameInstance->Find_Texture("SkyBox");
     m_CommandList->SetGraphicsRootDescriptorTable(3, m_GameInstance->Get_TextureGpuHandle(skyTexIndex));    // RS 를 다시 걸어 slot 3 큐브맵이 풀렸다
+    End_GpuTimer(GT_SMOKE);
 }
 #pragma endregion
 
@@ -2345,5 +2505,7 @@ void CRenderer::Free()
     Safe_Release(m_TrackMarkTex);
     Release_Smoke();
     Safe_Release(m_InstancedCmdSignature);
+    Safe_Release(m_TimestampReadback);
+    Safe_Release(m_TimestampHeap);
     __super::Free();
 }

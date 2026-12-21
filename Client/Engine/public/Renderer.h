@@ -214,6 +214,28 @@ private:
 	_uint						m_SmokeCarveResetMask = 0;		// 새 연막 슬롯: 다음 Compute 에서 0 으로
 	float						m_SmokeCarveLastTime = -1.f;
 
+	/* 8주차: GPU 타이머 (D3D12 타임스탬프 쿼리). 패스 경계에서 EndQuery → Present 직전 ResolveQueryData → 읽기 전용 버퍼.
+	   같은 프레임 리소스 칸을 다시 쓸 때(펜스 대기 뒤) 그 칸에 남은 3프레임 전 결과를 읽는다 → GPU 를 기다리지 않는다 */
+public:
+	enum GPU_TIMER { GT_FRAME, GT_COMPUTE, GT_SHADOW, GT_SCENE, GT_LIGHTING, GT_SSAO, GT_SMOKE, GT_TRANSPARENT, GT_POST, GT_UI, GT_END };
+private:
+	ID3D12QueryHeap*			m_TimestampHeap = nullptr;			// TIMESTAMP 쿼리 (프레임 칸 3 x 타이머 x 2)
+	ID3D12Resource*				m_TimestampReadback = nullptr;		// READBACK 힙, 같은 배치 (UINT64)
+	UINT64						m_TimestampFreq = 0;				// 큐의 틱/초
+	const void*					m_GpuTimerFrameKeys[g_NumFrameResources] = {};	// 프레임 리소스 포인터 → 칸 번호 (FrameResourceMgr 의 순서를 그대로 따라간다)
+	_uint						m_GpuTimerSlot = 0;					// 이번 프레임 칸
+	_uint						m_GpuTimerUsed = 0;					// 이번 프레임에 Begin 한 타이머 비트
+	bool						m_GpuTimerPending[g_NumFrameResources] = {};	// 그 칸에 Resolve 해 둔 결과가 있는지
+	double						m_GpuTimerSumMs[GT_END] = {};
+	_uint						m_GpuTimerSamples = 0;
+	double						m_GpuTimerAvgMs[GT_END] = {};		// 상태 콘솔이 0.25초마다 평균을 낸다
+
+	void Create_GpuTimers();
+	void Read_GpuTimers();			// Render() 시작: 이 칸에 남은 결과 읽기 (펜스 대기가 끝난 칸이라 GPU 가 다 썼다)
+	void Begin_GpuTimer(GPU_TIMER t);
+	void End_GpuTimer(GPU_TIMER t);
+	void Resolve_GpuTimers();		// Present 직전: 안 쓴 타이머도 채우고(초기화 안 된 쿼리 Resolve 금지) 읽기 버퍼로
+
 private:
 	class CGameInstance* m_GameInstance;
 
