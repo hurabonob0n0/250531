@@ -81,6 +81,15 @@ namespace Engine
 	};
 	static_assert(sizeof(CullInstance) == 32, "CullInstance 크기가 Cull.hlsl 과 달라짐");
 
+	/* 8주차 디버그 선 정점 하나 (월드 좌표). 32B, Shaders1/DebugLine.hlsl 의 DebugVertex 와 같아야 한다 */
+	struct ENGINE_DLL DebugLineVertex
+	{
+		XMFLOAT3	Pos;
+		float		Pad;
+		XMFLOAT4	Color;			/* HDR RT 에 그린다. 1 넘으면 Bloom 이 번진다 */
+	};
+	static_assert(sizeof(DebugLineVertex) == 32, "DebugLineVertex 크기가 DebugLine.hlsl 과 달라짐");
+
 	/* 풀숲 (6주차): 풀을 누르는 것 하나 (탱크). 눌림 맵 Compute(Shaders1/Trample.hlsl)가 읽는다. 32B, Trample.hlsl 의 GrassStamper 와 같아야 한다.
 	   차체 바닥 사각형(월드 xz) 안을 누르고, 양쪽 궤도 폭 안은 완전히 눕힌다 */
 	struct ENGINE_DLL GrassStamper

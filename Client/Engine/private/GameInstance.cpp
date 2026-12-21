@@ -120,6 +120,8 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_ShaderMgr->AddShader("CullCS", CShader::ST_CS, L"../bin/Shaders1/Cull.hlsl", nullptr);
 	m_ShaderMgr->AddShader("CullDebugVS", CShader::ST_VS, L"../bin/Shaders1/CullDebug.hlsl", nullptr);
 	m_ShaderMgr->AddShader("CullDebugPS", CShader::ST_PS, L"../bin/Shaders1/CullDebug.hlsl", nullptr);
+	m_ShaderMgr->AddShader("DebugLineVS", CShader::ST_VS, L"../bin/Shaders1/DebugLine.hlsl", nullptr);	// 8주차 디버그 선 (뼈)
+	m_ShaderMgr->AddShader("DebugLinePS", CShader::ST_PS, L"../bin/Shaders1/DebugLine.hlsl", nullptr);
 	// 6주차 풀숲: 덤불 메시의 풀잎을 정점 셰이더가 휘게 만든다 (바람 + 눌림 맵). PS 는 DefaultPS / GBufferPS 그대로
 	{
 		static const D3D_SHADER_MACRO grassDefines[] = { { "OBJECT_BUFFER", "1" }, { "GRASS", "1" }, { nullptr, nullptr } };
@@ -443,6 +445,19 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 			m_RootSignatureMgr->Get("CullRS"), m_ShaderMgr->GetShaderObj("CullCS")));
 
 		// 경계 구 디버그 보기: 선, 정점 버퍼 없음, HDR RT 에 깊이 테스트만 (쓰기 안 함)
+		// 8주차 디버그 선: CullDebugRS 재사용, 깊이 테스트 끔 (몸 안의 뼈도 보이게)
+		m_PSOMgr->AddPSO("DebugLinePSO", CPSO::Create()->
+			SetNoInputLayout()->
+			SetLineTopology()->
+			SetVS(m_ShaderMgr->GetShaderObj("DebugLineVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("DebugLinePS"))->
+			SetRS(m_RootSignatureMgr->Get("CullDebugRS"))->
+			SetRTVFormat(HDR_FORMAT)->
+			set_Cull_None()->
+			set_Disable_Depth_Write()->
+			set_Disable_Depth_Test()->
+			Create_PSO());
+
 		m_PSOMgr->AddPSO("CullDebugPSO", CPSO::Create()->
 			SetNoInputLayout()->
 			SetLineTopology()->

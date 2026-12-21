@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "Base.h"
 #include "RenderObject.h"
 
@@ -57,6 +57,7 @@ public:
     CUploadBuffer<MaterialData>* m_MaterialCB = nullptr;
     CUploadBuffer<InstanceData>* m_InstanceCB = nullptr;
     CUploadBuffer<Light>* m_PointLightBuffer = nullptr;    // dynamic point lights for the deferred lighting pass (MAX_POINT_LIGHTS)
+    CUploadBuffer<DebugLineVertex>* m_DebugLineBuffer = nullptr; // week 8 debug lines (DebugLine.hlsl t0), MAX_DEBUG_LINE_VERTICES
     CUploadBuffer<_float4x4>* m_BonePaletteBuffer = nullptr; // StructuredBuffer<float4x4> gBonePalette (t3, space1), MAX_SKIN_MATRICES
     CUploadBuffer<ObjectData>* m_ObjectBuffer = nullptr;
     CUploadBuffer<IndirectDrawArgs>* m_IndirectArgBuffer = nullptr; // ExecuteIndirect arguments (upload heap = GENERIC_READ, readable as INDIRECT_ARGUMENT)

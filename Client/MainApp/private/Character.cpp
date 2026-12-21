@@ -182,6 +182,10 @@ void CCharacter::Handle_Keys()
 		m_pAnimator->Set_Interpolation(!m_pAnimator->Get_Interpolation());
 
 	// 9 : 슬로 모션 0.2배
+	// F11 : 뼈 디버그 선 (몸 위에 겹쳐 그린다)
+	if (m_GameInstance->Key_Down(VK_F11))
+		m_bShowBones = !m_bShowBones;
+
 	if (m_GameInstance->Key_Down('9'))
 		m_bSlowMotion = !m_bSlowMotion;
 
@@ -248,6 +252,9 @@ void CCharacter::LateTick(float fTimeDelta)
 	if (!m_bPaletteReady)
 		return;
 
+	if (m_bShowBones)
+		Add_BoneLines();
+
 	// 메시마다 제출. 셰이더는 gBonePalette[ExtraIndex + 뼈 번호] 로 이 캐릭터 구간을 읽는다
 	ObjectData data{};
 	XMStoreFloat4x4(&data.World, XMMatrixTranspose(XMLoadFloat4x4(&m_WorldMatrix)));	// CBBinding::Set_WorldMatrix 와 같이 전치
@@ -268,6 +275,38 @@ void CCharacter::LateTick(float fTimeDelta)
 	{
 		data.MaterialIndex = m_MeshMaterials[i];
 		m_RendererCom->Submit_Draw(m_pModel->Get_Mesh(i), data, desc);
+	}
+}
+
+// 뼈 = 애니메이터의 모델 공간 전역 행렬 × 월드. 부모 → 자식 선(노랑) + 관절 축(빨강 X, 초록 Y, 파랑 Z)
+// 부모가 스킨 뼈가 아닌 노드(루트, 메시 노드: Offset 이 단위 행렬)면 선을 안 그린다 → 발밑 원점에서 골반으로 가는 선이 안 생긴다
+void CCharacter::Add_BoneLines()
+{
+	const vector<SKIN_BONE>& Bones = m_pModel->Get_Bones();
+	const _matrix World = XMLoadFloat4x4(&m_WorldMatrix);
+	const _float4 vBoneColor(1.6f, 1.3f, 0.1f, 1.f);
+	const _float4 vAxisColor[3] = { _float4(1.5f, 0.1f, 0.1f, 1.f), _float4(0.1f, 1.5f, 0.1f, 1.f), _float4(0.2f, 0.4f, 1.6f, 1.f) };
+	const float fAxisLength = 0.06f;	// 월드 6cm
+
+	vector<_float3> Joints(Bones.size());
+	for (size_t i = 0; i < Bones.size(); ++i)
+	{
+		const _matrix G = m_pAnimator->Get_BoneGlobal(static_cast<_uint>(i)) * World;
+		XMStoreFloat3(&Joints[i], G.r[3]);
+
+		const int iParent = Bones[i].iParent;
+		const bool bParentIsBone = iParent >= 0 && !XMMatrixIsIdentity(XMLoadFloat4x4(&Bones[iParent].Offset));
+		if (bParentIsBone)
+			m_RendererCom->Add_DebugLine(Joints[iParent], Joints[i], vBoneColor);
+
+		if (XMMatrixIsIdentity(XMLoadFloat4x4(&Bones[i].Offset)))
+			continue;	// 스킨 뼈만 축을 그린다
+		for (int a = 0; a < 3; ++a)
+		{
+			_float3 vTip;
+			XMStoreFloat3(&vTip, G.r[3] + XMVector3Normalize(G.r[a]) * fAxisLength);
+			m_RendererCom->Add_DebugLine(Joints[i], vTip, vAxisColor[a]);
+		}
 	}
 }
 
@@ -324,8 +363,9 @@ void CCharacter::Update_StatusText()
 	else
 		swprintf_s(szLine[2], L" 크로스페이드    [0]          : %.1f초%s", m_fFadeTime, m_fFadeTime <= 0.f ? L" (끔: 바로 바뀜)" : L"");
 
-	swprintf_s(szLine[3], L" 보간 [I] %s   재생 [9] %.1fx   위상 %.2f",
-		m_pAnimator->Get_Interpolation() ? L"켬 (Lerp/Slerp)" : L"끔 (직전 키)", m_bSlowMotion ? 0.2f : 1.f, m_pAnimator->Get_NormalizedTime());
+	swprintf_s(szLine[3], L" 보간 [I] %s   재생 [9] %.1fx   위상 %.2f   뼈 보기 [F11] %s",
+		m_pAnimator->Get_Interpolation() ? L"켬 (Lerp/Slerp)" : L"끔 (직전 키)", m_bSlowMotion ? 0.2f : 1.f, m_pAnimator->Get_NormalizedTime(),
+		m_bShowBones ? L"켬" : L"끔");
 
 	wstring Text;
 	for (int i = 0; i < 4; ++i)

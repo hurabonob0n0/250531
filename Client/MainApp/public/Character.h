@@ -42,6 +42,7 @@ private:
 	void Handle_Keys();
 	void Update_Movement(float fTimeDelta);
 	void Update_StatusText();
+	void Add_BoneLines();		// 8주차: 부모 → 자식 선 + 관절마다 짧은 축 3개 (회전 보간 확인용)
 	float Get_StateSpeed(int iClip) const;		// 상태 모드에서 클립마다 움직일 속도
 
 private:
@@ -61,6 +62,7 @@ private:
 	float				m_fAngle = 0.f;				// 원 위의 위치 (라디안)
 	float				m_fFadeTime = 0.2f;
 	bool				m_bSlowMotion = false;
+	bool				m_bShowBones = false;		// 8주차 F11: 뼈 디버그 선
 
 	float				m_fScale = 1.f;				// 모델 높이를 CHARACTER_HEIGHT 로 맞추는 배율
 	float				m_fFootOffset = 0.f;		// 바인드 포즈 발바닥(AABB 아래)을 지면에 붙이는 높이

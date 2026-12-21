@@ -85,6 +85,8 @@ public:
 	void Submit_Instance(CVIBuffer* pMesh, const ObjectData& data, const TrackDeformData* pTrack = nullptr);
 	/* Submit_Instance 의 일반형: 셰이더 종류, 패스, 인덱스 구간까지 정한다. 같은 (종류, 정점·인덱스 버퍼, 구간) 끼리 한 인자로 묶인다 */
 	void Submit_Draw(CVIBuffer* pMesh, const ObjectData& data, const SUBMIT_DESC& desc);
+	// 8주차 디버그 선 (월드 좌표, 이번 프레임만). 깊이 테스트 없이 HDR RT 에 그린다. 캐릭터 뼈 보기(F11)가 쓴다
+	void Add_DebugLine(const _float3& vFrom, const _float3& vTo, const _float4& vColor);
 
 	/* 정적 오브젝트 GPU 상주 (6주차): 움직이지 않는 것은 매 프레임 제출하지 않고 한 번만 등록한다.
 	   등록하거나 지우면 다음 Render() 시작에서 정적 버퍼 전체를 다시 만든다 (GPU 를 기다리므로 로딩·드문 변경에만).
@@ -246,6 +248,10 @@ private:
 	void Release_BloomChain();
 	// HDR RT(PIXEL|NON_PIXEL 읽기 상태) → 최종 Bloom SRV. B 키 보기 1 이면 prefilter 결과만
 	D3D12_GPU_DESCRIPTOR_HANDLE Render_BloomCS(class CRenderTarget* pHDR, bool prefilterOnly);
+
+	/* 8주차: 디버그 선. Add_DebugLine 으로 모은 것을 Render 가 이번 프레임 버퍼에 올려 그리고 비운다 */
+	vector<DebugLineVertex>		m_DebugLines;
+	void Render_DebugLines();
 
 	/* 8주차: SSAO (Deferred 전용). 절반 해상도 R8 2장: 0 결과, 1 블러 임시 */
 	ID3D12Resource*				m_SsaoTex[2] = {};

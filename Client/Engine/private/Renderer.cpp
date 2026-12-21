@@ -926,6 +926,7 @@ void CRenderer::Render()
     else
         Render_Scene_Deferred();
     Render_CullDebug();         // Z 키: 컬링 경계 구 / Q 키로 고정한 절두체 (HDR RT 에 선으로)
+    Render_DebugLines();        // 8주차: Add_DebugLine 으로 모은 선 (캐릭터 뼈 F11)
 
     BeginGpuEvent(m_CommandList, L"PostProcess (Bloom + Tonemap)");
     Begin_GpuTimer(GT_POST);
@@ -1792,6 +1793,46 @@ D3D12_GPU_DESCRIPTOR_HANDLE CRenderer::Render_BloomCS(CRenderTarget* pHDR, bool 
     if (barrierCount > 0)
         m_CommandList->ResourceBarrier(barrierCount, barriers);
     return result;
+}
+#pragma endregion
+
+#pragma region DebugLines
+// 8주차 디버그 선: 월드 좌표 선분 하나. 이번 프레임에만 그려진다 (Render_DebugLines 가 비운다)
+void CRenderer::Add_DebugLine(const _float3& vFrom, const _float3& vTo, const _float4& vColor)
+{
+    if (m_DebugLines.size() + 2 > MAX_DEBUG_LINE_VERTICES)
+        return;
+    m_DebugLines.push_back({ vFrom, 0.f, vColor });
+    m_DebugLines.push_back({ vTo, 0.f, vColor });
+}
+
+// HDR RT 에 깊이 테스트 없이 선을 그린다 (CullDebugRS 재사용: slot 0 = ViewProj, slot 1·2 = 선 정점 버퍼)
+void CRenderer::Render_DebugLines()
+{
+    if (m_DebugLines.empty())
+        return;
+
+    CScopedGpuEvent gpuEvent(m_CommandList, L"Debug Lines");
+    CFrameResource* pFrame = m_GameInstance->Get_Current_FrameResource();
+    const UINT count = static_cast<UINT>(m_DebugLines.size());
+    pFrame->m_DebugLineBuffer->CopyRange(0, m_DebugLines.data(), count);
+    m_DebugLines.clear();
+
+    D3D12_CPU_DESCRIPTOR_HANDLE hdrRtv = m_GameInstance->m_HDRTarget->Get_RTV();
+    m_CommandList->OMSetRenderTargets(1, &hdrRtv, true, nullptr);
+    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("CullDebugRS"));
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("DebugLinePSO"));
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
+
+    const D3D12_GPU_VIRTUAL_ADDRESS lines = pFrame->m_DebugLineBuffer->Resource()->GetGPUVirtualAddress();
+    m_CommandList->SetGraphicsRootShaderResourceView(1, lines);
+    m_CommandList->SetGraphicsRootShaderResourceView(2, lines);     // 안 읽지만 비워 두지 않는다
+    _float4x4 viewProj;
+    XMStoreFloat4x4(&viewProj, XMMatrixTranspose(m_GameInstance->Get_CameraViewProj()));
+    m_CommandList->SetGraphicsRoot32BitConstants(0, 16, &viewProj, 0);
+    m_CommandList->DrawInstanced(count, 1, 0, 0);
+
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }
 #pragma endregion
 

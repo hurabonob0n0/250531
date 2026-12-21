@@ -198,6 +198,7 @@
 // 동적 점광원 최대 개수 (CLightMgr → FrameResource 의 StructuredBuffer). 넘치면 버린다
 // P 키 테스트 조명이 최대 1024 개라 포 발사 조명까지 담으려면 여유가 조금 있어야 한다
 #define MAX_POINT_LIGHTS        1100
+#define MAX_DEBUG_LINE_VERTICES 16384   // 8주차 디버그 선 (정점 2개 = 선 하나). 넘치면 뒤는 버린다
 
 // HDR 씬 렌더타겟 포맷. 1.0을 넘는 밝기를 그대로 담아 Bloom bright pass가 골라낼 수 있게 한다
 #define HDR_FORMAT              DXGI_FORMAT_R16G16B16A16_FLOAT
