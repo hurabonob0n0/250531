@@ -5,6 +5,15 @@
 #include "FrameResourceMgr.h"
 #include "VIBuffer.h"
 #include "SmokeFloodFill.h"
+#include <DirectXPackedVector.h>
+
+// 9주차: CullInstance.DistanceRange = (최소 거리 half << 16) | 최대 거리 half. 0 = 제한 없음 (Cull.hlsl 이 f16tof32 로 푼다)
+static UINT Pack_DistanceRange(float minDistance, float maxDistance)
+{
+    const UINT lo = (maxDistance > 0.f) ? DirectX::PackedVector::XMConvertFloatToHalf(maxDistance) : 0u;
+    const UINT hi = (minDistance > 0.f) ? DirectX::PackedVector::XMConvertFloatToHalf(minDistance) : 0u;
+    return (hi << 16) | lo;
+}
 
 static int DebugMode = 0;
 
@@ -255,6 +264,7 @@ void CRenderer::Submit_Draw(CVIBuffer* pMesh, const ObjectData& data, const SUBM
 
     inst.WorldSphere = Make_WorldSphere(desc.pLocalSphere ? *desc.pLocalSphere : pMesh->Get_LocalSphere(), data);
     inst.MaxDistance = desc.MaxDistance;
+    inst.MinDistance = desc.MinDistance;
     m_SubmittedInstances.push_back(inst);
 }
 
@@ -276,6 +286,7 @@ void CRenderer::Submit_Static(const void* owner, CVIBuffer* pMesh, const ObjectD
     inst.Data = data;
     inst.WorldSphere = Make_WorldSphere(desc.pLocalSphere ? *desc.pLocalSphere : pMesh->Get_LocalSphere(), data);   // 등록할 때 한 번만
     inst.MaxDistance = desc.MaxDistance;
+    inst.MinDistance = desc.MinDistance;
     inst.Owner = owner;
     if (m_StaticInstances.empty())
         m_StaticInstances.reserve(1 << 16);
@@ -477,7 +488,7 @@ void CRenderer::Build_IndirectDraws()
                     ci.ObjectIndex = static_cast<UINT>(objectBase + k);
                     ci.ArgIndex = static_cast<UINT>(argCursor + a);
                     ci.VisibleBase = list[a].ObjectBase;
-                    ci.MaxDistance = m_SubmittedInstances[k].MaxDistance;
+                    ci.DistanceRange = Pack_DistanceRange(m_SubmittedInstances[k].MinDistance, m_SubmittedInstances[k].MaxDistance);
                     pFrameResource->m_CullInstanceBuffer->CopyData(static_cast<int>(cullCursor++), ci);
                     ++n;
                 }
@@ -600,7 +611,7 @@ void CRenderer::Build_StaticDraws()
                     ci.ObjectIndex = static_cast<UINT>(k);
                     ci.ArgIndex = static_cast<UINT>(MAX_INDIRECT_DRAWS + argCursor + a);
                     ci.VisibleBase = list[a].ObjectBase;
-                    ci.MaxDistance = m_StaticInstances[k].MaxDistance;
+                    ci.DistanceRange = Pack_DistanceRange(m_StaticInstances[k].MinDistance, m_StaticInstances[k].MaxDistance);
                     pCull[cullCursor++] = ci;
                     ++n;
                 }
@@ -2572,7 +2583,7 @@ void CRenderer::Bind_GrassParams()
     struct GRASS_CONSTANTS {
         _float2 WindDirection; float WindStrength; float MaxDistance;
         _float2 TrampleOrigin; float TrampleTexel; UINT TrampleWidth;
-        float FadeRange; float Time; float Pad0, Pad1;
+        float FadeRange; float Time; float NearEnd; float LodBand;
     } gc{};
     gc.WindDirection = m_GrassField.WindDirection;
     gc.WindStrength = m_GrassField.WindStrength;
@@ -2581,6 +2592,8 @@ void CRenderer::Bind_GrassParams()
     gc.TrampleTexel = m_GrassField.TrampleTexel;
     gc.TrampleWidth = (m_TrampleBuffer != nullptr) ? m_TrampleWidth : 0u;     // 0 이면 셰이더가 눌림 맵을 안 읽는다
     gc.FadeRange = m_GrassField.FadeRange;
+    gc.NearEnd = m_GrassField.NearEnd;
+    gc.LodBand = max(m_GrassField.LodBand, 1.f);
     gc.Time = m_GrassTime;
     static_assert(sizeof(GRASS_CONSTANTS) == 12 * 4, "DefaultRS slot 16 = 루트 상수 12개");
     m_CommandList->SetGraphicsRoot32BitConstants(16, 12, &gc, 0);

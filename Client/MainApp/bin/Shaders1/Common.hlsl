@@ -98,7 +98,8 @@ cbuffer cbGrass : register(b5)
     uint   gTrampleWidth;       // 한 변 텍셀 수. 0 = 눌림 맵 없음
     float  gGrassFadeRange;
     float  gGrassTime;          // 바람 위상 (초)
-    float2 gGrassPad;
+    float  gGrassNearEnd;       // 9주차 풀 LOD: 가까운 덤불이 끝나는 거리 (0 = LOD 없음)
+    float  gGrassLodBand;       // 가까운 → 먼 덤불로 풀잎이 하나씩 바뀌는 구간 길이
 };
 
 // 6주차 바퀴 자국 맵 (DefaultRS slot 18, 테이블): x 진하기, yz 탱크 진행 방향, w 찍은 시각(gGrassTime 기준). 눌림 맵과 같은 600m 를 덮는다

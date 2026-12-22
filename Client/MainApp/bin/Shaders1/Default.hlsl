@@ -59,6 +59,17 @@ float GrassHash(float2 p)
     return frac(sin(dot(p, float2(12.9898f, 78.233f))) * 43758.5453f);
 }
 
+// 9주차 풀 색 패치: 격자점 난수를 부드럽게 보간한 값 노이즈 (덤불 위치로 읽어서 이웃 덤불끼리 비슷한 색 → 노란 풀밭·초록 풀밭이 덩어리로)
+float GrassValueNoise(float2 p)
+{
+    const float2 i = floor(p);
+    float2 f = p - i;
+    f = f * f * (3.f - 2.f * f);
+    const float a = GrassHash(i), b = GrassHash(i + float2(1.f, 0.f));
+    const float c = GrassHash(i + float2(0.f, 1.f)), d = GrassHash(i + float2(1.f, 1.f));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
 float3 SampleTrample(float2 xz)
 {
     float3 result = float3(0.f, 0.f, 0.f);
@@ -86,7 +97,15 @@ VertexOut VS(VertexIn vin, uint instanceID : SV_InstanceID)
 
     // 거리 페이드: 컬링 CS 가 MaxDistance 너머 덤불을 빼기 전에 풀잎을 줄여 갑자기 사라지지 않게
     const float dist = distance(rootW, gEyePosW);
-    const float fade = saturate((gGrassMaxDistance - dist) / gGrassFadeRange);
+    float fade = saturate((gGrassMaxDistance - dist) / gGrassFadeRange);
+    // 9주차 LOD: 가까운 덤불(TangentU.z = 0, 풀잎 18장)과 먼 덤불(1, 넓은 풀잎 7장)을 둘 다 등록하고, 컬링 CS 가 거리로 고른다.
+    // 겹치는 구간(NearEnd - LodBand ~ NearEnd)에서는 풀잎마다 난수(rnd)로 하나씩 사라지고 하나씩 나타나서 경계 선이 안 보인다
+    if (gGrassNearEnd > 0.f)
+    {
+        const float toFar = saturate((dist - (gGrassNearEnd - gGrassLodBand)) / gGrassLodBand);   // 0 가까운 쪽 → 1 먼 쪽
+        const float keep = (vin.TangentU.z < 0.5f) ? 1.f - toFar : toFar;
+        fade *= saturate((keep * 1.1f - rnd) * 10.f);
+    }
     const float h = vin.PosL.y * scale * fade;
 
     // 눌림 (탱크가 지나간 자리). smoothstep: 회복 마지막에 천천히 일어선다
@@ -119,7 +138,7 @@ VertexOut VS(VertexIn vin, uint instanceID : SV_InstanceID)
     // 폭: 면이 보는 방향에 수직인 수평 방향. 끝으로 갈수록 가늘게
     const float3 widthDir = float3(-face.y, 0.f, face.x);
     // 멀수록 넓게: 풀잎이 화면에서 1픽셀보다 가늘어지면 점으로 깜빡이고 바닥이 비쳐 보인다 (풀 렌더링에서 흔히 쓰는 방법)
-    const float  farWiden = 1.f + 2.5f * saturate(dist / 80.f);
+    const float  farWiden = 1.f + 2.5f * saturate(dist / 80.f) + 1.5f * saturate((dist - 80.f) / 160.f);   // 9주차: 240m 까지 그려서 먼 쪽을 더 넓힌다
     const float  width = vin.TangentU.x * scale * farWiden * (1.f - t * sqrt(t)) * fade;
     const float3 posW = center + widthDir * (side * width * 0.5f);
 
@@ -135,9 +154,13 @@ VertexOut VS(VertexIn vin, uint instanceID : SV_InstanceID)
     vout.PosH = mul(float4(posW, 1.f), gViewProj);
     vout.ShadowPosH = mul(float4(posW, 1.f), gShadowTransform);
 
-    // 색 텍스처(GrassColor.dds): 세로 = 끝(밝음, v 0) → 뿌리(어두움, v 1), 가로 = 덤불마다 다른 색 (마른 풀 ~ 초록)
+    // 색 텍스처(GrassColor.dds): 세로 = 끝(밝음, v 0) → 뿌리(어두움, v 1), 가로 = 연한 짚색 → 황금색 → 황토 → 카키 → 연두 → 초록
+    // 9주차: 덤불마다 무작위로 고르던 것을 → 큰 패치(26m)·작은 패치(9m) 노이즈 + 덤불·풀잎 흔들기로. 맵(황토색 산·어두운 흙)에 맞게 노란 쪽이 더 많다
     // 눌린 풀은 끝 쪽 색(밝고 누런)으로: 꺾여 누운 풀잎은 밝게 보여 바퀴 자국이 드러난다
-    vout.TexC = float2(GrassHash(world[3].xz), (1.f - t) * (1.f - 0.7f * press));
+    const float2 clumpXZ = world[3].xz;
+    const float patch = GrassValueNoise(clumpXZ / 26.f) * 0.65f + GrassValueNoise(clumpXZ / 9.f + 31.7f) * 0.35f;
+    const float hue = saturate(patch * 1.35f - 0.25f + (GrassHash(clumpXZ) - 0.5f) * 0.3f + (rnd - 0.5f) * 0.14f);
+    vout.TexC = float2(0.02f + 0.96f * hue, 0.01f + 0.98f * (1.f - t) * (1.f - 0.7f * press));   // 가장자리 칸 바깥(반복 샘플러가 반대쪽과 섞음)은 안 읽게
     return vout;
 }
 #else

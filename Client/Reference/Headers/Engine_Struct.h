@@ -77,7 +77,8 @@ namespace Engine
 		UINT		ObjectIndex;	/* 16 : 오브젝트 버퍼 칸 */
 		UINT		ArgIndex;		/* 20 : 인자 버퍼 칸 (보이면 그 인자의 InstanceCount 를 1 올린다) */
 		UINT		VisibleBase;	/* 24 : = 그 인자의 ObjectBase. 보이는 칸 번호를 visible[VisibleBase + slot] 에 쓴다 */
-		float		MaxDistance;	/* 28 : 카메라에서 이보다 멀면 안 그린다 (풀 LOD). 0 = 거리 제한 없음 */
+		UINT		DistanceRange;	/* 28 : 거리 LOD (풀). 아래 16비트 = 최대 거리, 위 16비트 = 최소 거리 (둘 다 half, 0 = 제한 없음).
+									        카메라에서 최대보다 멀거나 최소보다 가까우면 안 그린다 (9주차: 풀 가까운/먼 덤불 두 단계) */
 	};
 	static_assert(sizeof(CullInstance) == 32, "CullInstance 크기가 Cull.hlsl 과 달라짐");
 

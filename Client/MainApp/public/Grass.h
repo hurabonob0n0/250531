@@ -33,6 +33,7 @@ private:
 
 private:
 	class CVIBuffer_GrassClump*	m_ClumpBuffer = nullptr;
+	class CVIBuffer_GrassClump*	m_ClumpBufferFar = nullptr;		// 9주차 먼 단계 (넓은 풀잎 7장)
 	class CTerrain*				m_Terrain = nullptr;
 	_uint						m_MaterialIndex = 0;
 

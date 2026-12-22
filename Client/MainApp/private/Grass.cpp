@@ -8,16 +8,18 @@
 
 BEGIN(Client)
 
-/* 덤불 메시: 풀잎 BLADES_PER_CLUMP 장. 정점은 위치가 아니라 '풀잎 매개변수'를 담는다 (Default.hlsl GRASS VS 참고)
+/* 덤불 메시: 풀잎 여러 장. 정점은 위치가 아니라 '풀잎 매개변수'를 담는다 (Default.hlsl GRASS VS 참고)
      vPosition = (뿌리 x, 풀잎 길이, 뿌리 z)       vNormal  = (면 방향 x, 원래 휨, 면 방향 z)
-     vTexcoord = (폭 방향 0/1, 끝 0.5 / 뿌리→끝 t)  vTangent = (뿌리 폭, 난수, 0)
-   풀잎 하나 = 높이 단계 3개 x 좌우 2개 + 끝 1개 = 정점 7개, 삼각형 5개 */
+     vTexcoord = (폭 방향 0/1, 끝 0.5 / 뿌리→끝 t)  vTangent = (뿌리 폭, 난수, LOD 0 가까운 / 1 먼)
+   가까운 단계: 풀잎 18장, 높이 단계 3개 x 좌우 2개 + 끝 1개 = 정점 7개, 삼각형 5개
+   먼 단계 (9주차): 넓은 풀잎 7장, 높이 단계 2개 + 끝 = 정점 5개, 삼각형 3개 (멀리서는 풀잎 모양보다 덮는 면적이 중요) */
 class CVIBuffer_GrassClump final : public CVIBuffer
 {
 public:
-	enum { BLADES_PER_CLUMP = 12, LEVELS = 3, VERTS_PER_BLADE = LEVELS * 2 + 1 };
-	static constexpr float CLUMP_RADIUS = 0.45f;
-	static constexpr float MAX_BLADE_HEIGHT = 0.95f;
+	enum LOD { LOD_NEAR, LOD_FAR };
+	enum { NEAR_BLADES = 18, FAR_BLADES = 7 };
+	static constexpr float CLUMP_RADIUS = 0.5f;
+	static constexpr float MAX_BLADE_HEIGHT = 1.25f;	// 9주차 0.95 → 1.25 (더 길게)
 
 private:
 	CVIBuffer_GrassClump(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pCommandList) : CVIBuffer(pDevice, pCommandList) {}
@@ -25,17 +27,24 @@ private:
 	virtual ~CVIBuffer_GrassClump() = default;
 
 public:
-	HRESULT Initialize_Prototype() override
+	HRESULT Initialize_Prototype(LOD lod)
 	{
-		std::mt19937 rng(20261221u);
+		std::mt19937 rng(lod == LOD_NEAR ? 20261221u : 20261222u);
 		std::uniform_real_distribution<float> u01(0.f, 1.f);
+
+		const int blades = (lod == LOD_NEAR) ? NEAR_BLADES : FAR_BLADES;
+		const int levelCount = (lod == LOD_NEAR) ? 3 : 2;
+		const float nearLevels[3] = { 0.f, 0.4f, 0.75f };
+		const float farLevels[2] = { 0.f, 0.55f };
+		const float* levels = (lod == LOD_NEAR) ? nearLevels : farLevels;
+		const float widthScale = (lod == LOD_NEAR) ? 1.f : 1.7f;	// 먼 단계는 풀잎 수가 적은 만큼 넓게
 
 		vector<VTXMESH> vertices;
 		vector<std::uint16_t> indices;
-		vertices.reserve(BLADES_PER_CLUMP * VERTS_PER_BLADE);
-		indices.reserve(BLADES_PER_CLUMP * 15);
+		vertices.reserve(blades * (levelCount * 2 + 1));
+		indices.reserve(blades * ((levelCount - 1) * 6 + 3));
 
-		for (int b = 0; b < BLADES_PER_CLUMP; ++b)
+		for (int b = 0; b < blades; ++b)
 		{
 			// 뿌리: 원판 안 (가운데가 조금 더 빽빽), 길이: 가운데 풀잎이 더 길다
 			const float r = CLUMP_RADIUS * sqrtf(u01(rng)) * 0.9f;
@@ -46,12 +55,13 @@ public:
 			// 면 방향: 바깥쪽 + 무작위, 원래 휨: 바깥 풀잎일수록 많이
 			const float faceA = a + (u01(rng) - 0.5f) * 2.4f;
 			const float lean = 0.12f + 0.35f * (1.f - centerness) + 0.15f * u01(rng);
-			const float width = 0.055f + 0.04f * u01(rng);
-			const float rnd = u01(rng);
+			const float width = (0.055f + 0.04f * u01(rng)) * widthScale;
+			// 난수: 색 흔들기 + LOD 구간에서 풀잎이 사라지는 순서. 가까운 단계는 고르게 퍼지도록 순서대로 섞는다
+			const float rnd = (lod == LOD_NEAR) ? (b + u01(rng)) / blades : u01(rng);
+			const float lodTag = (lod == LOD_NEAR) ? 0.f : 1.f;
 
 			const std::uint16_t base = static_cast<std::uint16_t>(vertices.size());
-			const float levels[LEVELS] = { 0.f, 0.4f, 0.75f };
-			for (int l = 0; l < LEVELS; ++l)
+			for (int l = 0; l < levelCount; ++l)
 			{
 				for (int side = 0; side < 2; ++side)
 				{
@@ -59,7 +69,7 @@ public:
 					v.vPosition = XMFLOAT3(rootX, height, rootZ);
 					v.vNormal = XMFLOAT3(cosf(faceA), lean, sinf(faceA));
 					v.vTexcoord = XMFLOAT2(static_cast<float>(side), levels[l]);
-					v.vTangent = XMFLOAT3(width, rnd, 0.f);
+					v.vTangent = XMFLOAT3(width, rnd, lodTag);
 					vertices.push_back(v);
 				}
 			}
@@ -67,16 +77,16 @@ public:
 			tip.vPosition = XMFLOAT3(rootX, height, rootZ);
 			tip.vNormal = XMFLOAT3(cosf(faceA), lean, sinf(faceA));
 			tip.vTexcoord = XMFLOAT2(0.5f, 1.f);
-			tip.vTangent = XMFLOAT3(width, rnd, 0.f);
+			tip.vTangent = XMFLOAT3(width, rnd, lodTag);
 			vertices.push_back(tip);
 
-			for (int l = 0; l + 1 < LEVELS; ++l)
+			for (int l = 0; l + 1 < levelCount; ++l)
 			{
 				const std::uint16_t i0 = base + l * 2, i1 = i0 + 1, i2 = i0 + 2, i3 = i0 + 3;
 				indices.insert(indices.end(), { i0, i2, i1, i1, i2, i3 });
 			}
-			const std::uint16_t last = base + (LEVELS - 1) * 2;
-			indices.insert(indices.end(), { last, static_cast<std::uint16_t>(base + LEVELS * 2), static_cast<std::uint16_t>(last + 1) });
+			const std::uint16_t last = base + (levelCount - 1) * 2;
+			indices.insert(indices.end(), { last, static_cast<std::uint16_t>(base + levelCount * 2), static_cast<std::uint16_t>(last + 1) });
 		}
 
 		m_VertexNum = static_cast<UINT32>(vertices.size());
@@ -92,10 +102,10 @@ public:
 		return S_OK;
 	}
 
-	static CVIBuffer_GrassClump* Create(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pCommandList)
+	static CVIBuffer_GrassClump* Create(ID3D12Device* pDevice, ID3D12GraphicsCommandList* pCommandList, LOD lod)
 	{
 		CVIBuffer_GrassClump* pInstance = new CVIBuffer_GrassClump(pDevice, pCommandList);
-		if (FAILED(pInstance->Initialize_Prototype()))
+		if (FAILED(pInstance->Initialize_Prototype(lod)))
 		{
 			MSG_BOX("Failed to Create : CVIBuffer_GrassClump");
 			Safe_Release(pInstance);
@@ -113,10 +123,13 @@ public:
 
 END
 
-// 배치 조절값
+// 배치 조절값 (9주차: 더 빽빽하고 길게, 멀리까지)
 static constexpr float GRASS_AREA_RADIUS = 292.f;	// 작전 구역 경계선(295~300m) 안쪽
-static constexpr float GRASS_CELL = 0.7f;			// 격자 한 칸 = 덤불 후보 하나
-static constexpr float GRASS_MAX_DISTANCE = 110.f;	// 이보다 먼 덤불은 컬링 CS 가 뺀다
+static constexpr float GRASS_CELL = 0.62f;			// 격자 한 칸 = 덤불 후보 하나 (0.7 → 0.62. 약 47만 덤불 x 두 단계 = 정적 한도 MAX_STATIC_OBJECTS 1<<20 안)
+static constexpr float GRASS_MAX_DISTANCE = 240.f;	// 이보다 먼 덤불은 컬링 CS 가 뺀다 (110 → 240, 먼 단계 덤불로)
+static constexpr float GRASS_FADE_RANGE = 45.f;		// 최대 거리 직전 이만큼 풀잎을 줄여 간다
+static constexpr float GRASS_NEAR_END = 75.f;		// 가까운 단계 덤불(풀잎 18장)이 끝나는 거리
+static constexpr float GRASS_LOD_BAND = 20.f;		// 55 ~ 75m 에서 풀잎이 하나씩 먼 단계로 바뀐다
 
 // 값 노이즈 (풀밭 / 맨땅 구분): 격자점 난수를 부드럽게 보간
 static float Hash2(int x, int y)
@@ -138,7 +151,7 @@ static float ValueNoise(float x, float y)
 static float MeadowDensity(float x, float z)
 {
 	const float n = ValueNoise(x / 45.f, z / 45.f) * 0.65f + ValueNoise(x / 13.f + 17.3f, z / 13.f - 4.1f) * 0.35f;
-	return min(max((n - 0.38f) / 0.22f, 0.f), 1.f);	// 0 = 맨땅, 1 = 빽빽한 풀밭
+	return min(max((n - 0.30f) / 0.22f, 0.f), 1.f);	// 0 = 맨땅, 1 = 빽빽한 풀밭 (9주차 0.38 → 0.30: 풀밭이 더 넓게)
 }
 
 CGrass::CGrass() : CRenderObject()
@@ -160,8 +173,9 @@ HRESULT CGrass::Initialize(void* pArg)
 	__super::Initialize(pArg);	// 렌더 그룹 없음: Submit_Static 으로 그린다
 
 	m_Terrain = (CTerrain*)m_GameInstance->GetGameObject("Terrain", 0);
-	m_ClumpBuffer = CVIBuffer_GrassClump::Create(m_GameInstance->Get_Device(), m_GameInstance->Get_CommandList());
-	if (m_ClumpBuffer == nullptr || m_Terrain == nullptr)
+	m_ClumpBuffer = CVIBuffer_GrassClump::Create(m_GameInstance->Get_Device(), m_GameInstance->Get_CommandList(), CVIBuffer_GrassClump::LOD_NEAR);
+	m_ClumpBufferFar = CVIBuffer_GrassClump::Create(m_GameInstance->Get_Device(), m_GameInstance->Get_CommandList(), CVIBuffer_GrassClump::LOD_FAR);
+	if (m_ClumpBuffer == nullptr || m_ClumpBufferFar == nullptr || m_Terrain == nullptr)
 		return E_FAIL;
 
 	// 경계 구: 뿌리 원판 + 가장 긴 풀잎이 바람·눌림으로 옆으로 누워도 들어가게
@@ -183,7 +197,9 @@ HRESULT CGrass::Initialize(void* pArg)
 	field.TrampleSize = 600.f;
 	field.TrampleTexel = 0.5f;
 	field.MaxDistance = GRASS_MAX_DISTANCE;
-	field.FadeRange = 25.f;
+	field.FadeRange = GRASS_FADE_RANGE;
+	field.NearEnd = GRASS_NEAR_END;
+	field.LodBand = GRASS_LOD_BAND;
 	m_RendererCom->Set_GrassField(field);
 	return S_OK;
 }
@@ -196,7 +212,7 @@ void CGrass::Scatter_Clumps()
 
 	const int cells = static_cast<int>(ceilf(GRASS_AREA_RADIUS * 2.f / GRASS_CELL));
 	m_Clumps.clear();
-	m_Clumps.reserve(320000);
+	m_Clumps.reserve(480000);
 	for (int gz = 0; gz < cells; ++gz)
 	{
 		for (int gx = 0; gx < cells; ++gx)
@@ -210,8 +226,8 @@ void CGrass::Scatter_Clumps()
 			if (keep >= density)
 				continue;
 
-			// 풀밭 가장자리일수록 작게 (맨땅으로 자연스럽게 이어지게)
-			const float scale = (0.55f + 0.6f * sc) * (0.6f + 0.4f * density);
+			// 풀밭 가장자리일수록 작게 (맨땅으로 자연스럽게 이어지게). 9주차: 전체적으로 크게
+			const float scale = (0.7f + 0.6f * sc) * (0.62f + 0.38f * density);
 			const float y = m_Terrain->Get_Terrain_Heights(x, z);
 			const _matrix World = XMMatrixScaling(scale, scale, scale) * XMMatrixRotationY(yaw * XM_2PI) * XMMatrixTranslation(x, y - 0.03f, z);
 
@@ -223,7 +239,7 @@ void CGrass::Scatter_Clumps()
 	}
 
 	wchar_t msg[96];
-	swprintf_s(msg, L"[Grass] %zu clumps (%zu blades)\n", m_Clumps.size(), m_Clumps.size() * CVIBuffer_GrassClump::BLADES_PER_CLUMP);
+	swprintf_s(msg, L"[Grass] %zu clumps (near %zu blades)\n", m_Clumps.size(), m_Clumps.size() * CVIBuffer_GrassClump::NEAR_BLADES);
 	OutputDebugStringW(msg);
 }
 
@@ -238,12 +254,18 @@ void CGrass::Register_Static()
 	desc.Pipeline = CRenderer::IP_GRASS;
 	desc.PassMask = CRenderer::PASS_MAIN;			// 그림자는 안 드리운다 (8192² 섀도우맵에 풀잎 수십만 장은 비싸고, 얇아서 거의 안 보인다)
 	desc.pLocalSphere = &m_ClumpLocalSphere;
-	desc.MaxDistance = GRASS_MAX_DISTANCE;
+	// 9주차 LOD: 덤불마다 두 단계를 같이 등록하고 컬링 CS 가 거리로 고른다 (겹치는 LOD_BAND 구간에서는 둘 다 → VS 가 풀잎 단위로 바꾼다)
+	desc.MaxDistance = GRASS_NEAR_END;
 	for (const ObjectData& data : m_Clumps)
 		m_RendererCom->Submit_Static(this, m_ClumpBuffer, data, desc);
+	desc.MinDistance = GRASS_NEAR_END - GRASS_LOD_BAND;
+	desc.MaxDistance = GRASS_MAX_DISTANCE;
+	for (const ObjectData& data : m_Clumps)
+		m_RendererCom->Submit_Static(this, m_ClumpBufferFar, data, desc);
 
-	m_RendererCom->Set_StatusMeasureText2(L"풀 [G]                     : " + (m_Visible ? std::to_wstring(m_Clumps.size()) + L"덤불 (풀잎 "
-		+ std::to_wstring(m_Clumps.size() * CVIBuffer_GrassClump::BLADES_PER_CLUMP) + L"장)" : wstring(L"끔")));
+	m_RendererCom->Set_StatusMeasureText2(L"풀 [G]                     : " + (m_Visible ? std::to_wstring(m_Clumps.size()) + L"덤불 (가까이 풀잎 "
+		+ std::to_wstring(CVIBuffer_GrassClump::NEAR_BLADES) + L"장 ~" + std::to_wstring(static_cast<int>(GRASS_NEAR_END)) + L"m, 멀리 "
+		+ std::to_wstring(CVIBuffer_GrassClump::FAR_BLADES) + L"장 ~" + std::to_wstring(static_cast<int>(GRASS_MAX_DISTANCE)) + L"m)" : wstring(L"끔")));
 }
 
 void CGrass::Tick(float fTimeDelta)
@@ -338,6 +360,7 @@ void CGrass::Free()
 	if (m_RendererCom != nullptr)
 		m_RendererCom->Clear_Static(this);
 	Safe_Release(m_ClumpBuffer);
+	Safe_Release(m_ClumpBufferFar);
 	__super::Free();
 }
 

@@ -37,6 +37,7 @@ public:
 		INT						BaseVertex = 0;
 		const _float4*			pLocalSphere = nullptr;		// 3단계 컬링용 경계 구 (메시 공간, xyz 중심 w 반지름). nullptr = pMesh->Get_LocalSphere()
 		float					MaxDistance = 0.f;			// 카메라에서 이보다 멀면 컬링 CS 가 뺀다 (풀 LOD). 0 = 제한 없음
+		float					MinDistance = 0.f;			// 9주차: 이보다 가까우면 뺀다 (풀 먼 단계). 0 = 제한 없음
 	};
 
 	/* 풀숲 (6주차). CGrass 가 Initialize 에서 한 번 넘긴다 */
@@ -48,6 +49,8 @@ public:
 		float	WindStrength = 0.35f;					// 풀잎 끝이 바람에 밀리는 정도 (풀잎 길이 대비)
 		float	MaxDistance = 110.f;					// 이보다 먼 덤불은 컬링 CS 가 빼고, 그 직전 FadeRange 동안 정점 셰이더가 풀잎을 줄인다
 		float	FadeRange = 25.f;
+		float	NearEnd = 0.f;							// 9주차 풀 LOD: 가까운 덤불(풀잎 많음)이 끝나는 거리. 0 = LOD 없음
+		float	LodBand = 15.f;						// 가까운 → 먼 덤불로 풀잎이 하나씩 바뀌는 구간 길이 (NearEnd - LodBand ~ NearEnd)
 		float	RecoverSeconds = 9.f;					// 완전히 눌린 풀이 다시 서는 데 걸리는 시간
 	};
 
@@ -150,6 +153,7 @@ private:
 		ObjectData		Data;
 		_float4			WorldSphere;
 		float			MaxDistance;
+		float			MinDistance;
 		const void*		Owner;
 	};
 	struct ARG_RANGE { _int First = -1; _uint Count = 0; };		// 인자 버퍼 안에서 (패스, 종류) 하나의 구간
@@ -210,6 +214,8 @@ private:
 	ID3D12Resource*				m_SmokeNoiseTex = nullptr;		// Texture3D RGBA8 128³, 반복되는 노이즈 (처음 한 번 Compute 로)
 	bool						m_SmokeNoiseReady = false;
 	class CRenderTarget*		m_SmokeTarget = nullptr;		// 절반 해상도 RGBA16F: rgb 산란광, a 투과율
+	class CRenderTarget*		m_SmokeDepthTarget = nullptr;	// 9주차 절반 해상도 R16G16F: 연막이 시작·끝나는 거리 (파티클이 연막 뒤인지 본다)
+	bool						m_SmokeDrawn = false;			// 9주차 이번 프레임 연막을 그렸나 (아니면 파티클이 연막 텍스처를 안 읽는다)
 	_uint						m_SmokeActiveCount = 0;			// 상태 콘솔
 	float						m_LastSmokeFillMs = 0.f;		// 상태 콘솔: 마지막 플러드 필 CPU 시간
 	_uint						m_LastSmokeFilled = 0;

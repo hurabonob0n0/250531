@@ -235,7 +235,7 @@
    - 인자: 프레임 GPU 인자 버퍼의 [MAX_INDIRECT_DRAWS, +MAX_STATIC_DRAWS) 구역
    - visible: 프레임 visible 버퍼의 [STATIC_VISIBLE_BASE, +MAX_STATIC_OBJECTS x 패스 수) 구역
    - 컬링 결과 플래그(Z 키 디버그 색): [STATIC_FLAG_BASE, +MAX_STATIC_OBJECTS x 패스 수) */
-#define MAX_STATIC_OBJECTS      (1 << 19)       // 524288. 패스 하나에 그릴 수 있는 정적 인스턴스 수 (풀 덤불 + 나무)
+#define MAX_STATIC_OBJECTS      (1 << 20)       // 1,048,576. 패스 하나에 그릴 수 있는 정적 인스턴스 수 (풀 덤불 가까운·먼 단계 + 나무). 9주차 1<<19 → 1<<20
 #define MAX_STATIC_DRAWS        1024            // 정적 인자 수 (패스 x 종류 x 메시)
 #define MAX_GPU_INDIRECT_DRAWS  (MAX_INDIRECT_DRAWS + MAX_STATIC_DRAWS)
 #define STATIC_VISIBLE_BASE     (MAX_OBJECT_DATA * CULL_PASS_COUNT)

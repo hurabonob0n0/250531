@@ -8,7 +8,7 @@ struct CullInstance             // Engine_Struct.h 의 CullInstance 와 같아�
     uint   ObjectIndex;
     uint   ArgIndex;
     uint   VisibleBase;
-    float  MaxDistance;
+    uint   DistanceRange;       // 풀 LOD 거리 (half 2개, 여기서는 안 씀)
 };
 
 cbuffer cbCullDebug : register(b0)     // 루트 상수 36개

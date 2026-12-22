@@ -10,7 +10,7 @@ struct CullInstance             // Engine_Struct.h 의 CullInstance 와 같아�
     uint   ObjectIndex;
     uint   ArgIndex;
     uint   VisibleBase;
-    float  MaxDistance;         // 6주차: 카메라에서 이보다 멀면 뺀다 (풀 LOD). 0 = 제한 없음
+    uint   DistanceRange;       // 풀 LOD: 아래 16비트 = 최대 거리, 위 16비트 = 최소 거리 (half, 0 = 제한 없음)
 };
 
 cbuffer cbCull : register(b0)   // 루트 상수 32개
@@ -113,8 +113,17 @@ void CS(uint3 dispatchID : SV_DispatchThreadID, uint3 groupThreadID : SV_GroupTh
         bool visible = (gCullEnabled == 0) || IsSphereVisible(inst.WorldSphere);
         // 6주차 거리 컷 (풀 덤불 LOD): 경계 구 가장 가까운 점이 MaxDistance 보다 멀면 뺀다.
         // 절두체 검사가 아니라 '얼마나 자세히 그릴지'라서 C 키로 컬링을 꺼도 적용한다 (끄면 풀 수십만 개를 전부 그리게 된다)
-        if (inst.MaxDistance > 0.f && distance(inst.WorldSphere.xyz, gCullEye.xyz) - inst.WorldSphere.w > inst.MaxDistance)
-            visible = false;
+        // 9주차: 최소 거리도 (먼 덤불 단계는 가까이서 빼고 가까운 단계가 그린다). 경계 구 가장 먼 점이 최소 거리보다 가까우면 뺀다
+        if (inst.DistanceRange != 0)
+        {
+            const float maxD = f16tof32(inst.DistanceRange & 0xFFFFu);
+            const float minD = f16tof32(inst.DistanceRange >> 16);
+            const float centerDist = distance(inst.WorldSphere.xyz, gCullEye.xyz);
+            if (maxD > 0.f && centerDist - inst.WorldSphere.w > maxD)
+                visible = false;
+            if (minD > 0.f && centerDist + inst.WorldSphere.w < minD)
+                visible = false;
+        }
 
         bool occluded = false;
         if (visible && (gHiZFlags & 1u) != 0 && inst.WorldSphere.w < 1e20f && IsOccluded(inst.WorldSphere))
