@@ -118,6 +118,36 @@ public:
 	   (RG_NONBLEND 는 그림자 캐스케이드마다 + 메인 패스에서 여러 번 불리므로 호출 횟수로 구분하면 안 된다) */
 	bool Is_RenderingUI() const { return m_bRenderingUI; }
 
+	/* 9주차 전투 이펙트 파티클 (포 발사·포탄 폭발). 게임이 Emit_Particle 로 하나씩 내면 렌더러가 수명 동안 움직여 그린다.
+	   위치는 매 프레임 쌓지 않고 나이로 바로 계산한다 (항력·중력 해석해) → 프레임레이트와 상관없이 같은 궤적.
+	   반투명 다음에 뒤→앞으로 정렬해 프리멀티플라이드 알파 한 패스. 씬 깊이·연막 앞뒤 거리로 PS 가 직접 가린다 */
+	enum PARTICLE_TYPE : _uint {
+		PT_SMOKE,		// 연기 덩어리 (알파, 해·하늘빛을 받는다)
+		PT_FIRE,		// 불덩이: 흰노랑 → 주황 → 빨강 → 그을음으로 식는다 (빛 + 알파)
+		PT_FLASH,		// 섬광 (가산): 가운데 빛 + 빛줄기
+		PT_SPARK,		// 불꽃 튐 (가산): 속도 방향으로 늘인 선
+		PT_DIRT,		// 튀어 오르는 흙 (알파, 덩어리 가장자리)
+		PT_DEBRIS,		// 작은 파편 (알파, 각진 조각)
+		PT_DUST,		// 땅 먼지 (알파, 옅은 흙색)
+		PT_END
+	};
+	struct PARTICLE_DESC {
+		_float3	Position = { 0.f, 0.f, 0.f };
+		_float3	Velocity = { 0.f, 0.f, 0.f };	// m/s
+		float	Size0 = 1.f, Size1 = 1.f;		// 지름 (m): 시작 → 끝 (처음에 빨리 커지고 끝에 천천히)
+		float	Life = 1.f;						// 초
+		float	Delay = 0.f;					// 이만큼 뒤에 나타난다 (초)
+		float	Drag = 0.f;						// 1/s. 속도가 exp(-Drag x t) 로 준다
+		float	Gravity = 0.f;					// 9.8 m/s² 의 배수. 음수면 떠오른다 (뜨거운 연기)
+		_float4	Color = { 1.f, 1.f, 1.f, 1.f };	// rgb 색, a = 불투명도 (불·섬광·불꽃은 밝기)
+		_uint	Type = PT_SMOKE;
+		float	Stretch = 0.f;					// 속도 방향으로 늘이는 정도 (초). 0 = 동그란 빌보드
+		float	Rotation = 0.f, Spin = 0.f;		// 라디안, 라디안/초
+		float	Seed = 0.f;						// 모양 노이즈 (0 이면 낼 때 정한다)
+	};
+	void Emit_Particle(const PARTICLE_DESC& desc);
+	size_t Get_ParticleCount() const { return m_Particles.size(); }
+
 private:
 	vector<CRenderObject*> m_vRenderObjects[RG_END];
 	int PassNum = 2;
@@ -139,6 +169,7 @@ private:
 		TrackDeformData	Track;
 		_float4			WorldSphere;	// 3단계: 월드 공간 경계 구 (컬링 CS 입력)
 		float			MaxDistance;	// 6주차: 거리 컷 (0 = 없음)
+		float			MinDistance;	// 9주차: 가까우면 컷 (0 = 없음)
 	};
 	/* 6주차 정적 인스턴스: SubmittedInstance 에서 궤도만 뺀 것 + 주인. 묶기 규칙은 똑같다 (같은 이름의 멤버로 같은 템플릿 함수를 쓴다) */
 	struct StaticInstance {
@@ -278,6 +309,14 @@ private:
 	/* 8주차: 디버그 선. Add_DebugLine 으로 모은 것을 Render 가 이번 프레임 버퍼에 올려 그리고 비운다 */
 	vector<DebugLineVertex>		m_DebugLines;
 	void Render_DebugLines();
+
+	/* 9주차 전투 이펙트 파티클 */
+	struct PARTICLE { PARTICLE_DESC Desc; float SpawnTime; };
+	vector<PARTICLE>			m_Particles;
+	vector<ParticleGPU>			m_ParticleUpload;		// 이번 프레임 살아 있는 것 (정렬 전)
+	vector<std::pair<float, _uint>> m_ParticleOrder;	// (카메라 거리², m_ParticleUpload 칸) → 먼 것부터
+	_uint						m_ParticleSeed = 1u;
+	void Render_Particles();	// 반투명 다음. 깊이를 SRV 로 읽고 DSV 없이 HDR RT 에
 
 	/* 8주차: SSAO (Deferred 전용). 절반 해상도 R8 2장: 0 결과, 1 블러 임시 */
 	ID3D12Resource*				m_SsaoTex[2] = {};

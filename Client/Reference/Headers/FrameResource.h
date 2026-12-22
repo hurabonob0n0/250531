@@ -58,6 +58,7 @@ public:
     CUploadBuffer<InstanceData>* m_InstanceCB = nullptr;
     CUploadBuffer<Light>* m_PointLightBuffer = nullptr;    // dynamic point lights for the deferred lighting pass (MAX_POINT_LIGHTS)
     CUploadBuffer<DebugLineVertex>* m_DebugLineBuffer = nullptr; // week 8 debug lines (DebugLine.hlsl t0), MAX_DEBUG_LINE_VERTICES
+    CUploadBuffer<ParticleGPU>* m_ParticleBuffer = nullptr;      // 9주차 전투 이펙트 파티클 (Particle.hlsl t0 space4), MAX_PARTICLES. 뒤→앞 정렬해서 올린다
     CUploadBuffer<_float4x4>* m_BonePaletteBuffer = nullptr; // StructuredBuffer<float4x4> gBonePalette (t3, space1), MAX_SKIN_MATRICES
     CUploadBuffer<ObjectData>* m_ObjectBuffer = nullptr;
     CUploadBuffer<IndirectDrawArgs>* m_IndirectArgBuffer = nullptr; // ExecuteIndirect arguments (upload heap = GENERIC_READ, readable as INDIRECT_ARGUMENT)

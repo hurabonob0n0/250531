@@ -82,6 +82,21 @@ namespace Engine
 	};
 	static_assert(sizeof(CullInstance) == 32, "CullInstance 크기가 Cull.hlsl 과 달라짐");
 
+	/* 9주차 전투 이펙트 파티클 하나 (GPU 로 올리는 이번 프레임 상태). 64B, Shaders1/Particle.hlsl 의 Particle 과 같아야 한다 */
+	struct ENGINE_DLL ParticleGPU
+	{
+		XMFLOAT3	Position;		/* 0  : 월드 위치 */
+		float		Size;			/* 12 : 지름 (m) */
+		XMFLOAT3	Velocity;		/* 16 : 지금 속도 (불꽃 튐은 이 방향으로 늘인다) */
+		float		Rotation;		/* 28 : 화면에서 돌린 각 (라디안) */
+		XMFLOAT4	Color;			/* 32 : rgb 색 (HDR 가능), a 불투명도 배수 */
+		float		Age;			/* 48 : 수명 대비 0 → 1 */
+		UINT		Type;			/* 52 : PARTICLE_TYPE (모양과 색 변화) */
+		float		Stretch;		/* 56 : 속도 방향으로 늘이는 정도 (초) */
+		float		Seed;			/* 60 : 모양 노이즈 난수 */
+	};
+	static_assert(sizeof(ParticleGPU) == 64, "ParticleGPU 크기가 Particle.hlsl 과 달라짐");
+
 	/* 8주차 디버그 선 정점 하나 (월드 좌표). 32B, Shaders1/DebugLine.hlsl 의 DebugVertex 와 같아야 한다 */
 	struct ENGINE_DLL DebugLineVertex
 	{

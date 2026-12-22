@@ -36,6 +36,7 @@ public:
 	CRootSignature* CreateCullDebugRootSignature();	// debug view of culling bounding spheres (graphics)
 	CRootSignature* CreateTrampleRootSignature();		// week 6 grass: trample map compute (recover + tank footprints)
 	CRootSignature* CreateSmokeRootSignature();			// week 7 volumetric smoke: raymarch + composite (graphics, fullscreen)
+	CRootSignature* CreateParticleRootSignature();		// 9주차 전투 이펙트 파티클 (빌보드 인스턴스, 깊이·연막을 읽어 직접 가린다)
 	CRootSignature* CreateSmokeCarveRootSignature();	// week 7: tanks carve / push the smoke (compute, every frame)
 	CRootSignature* CreateSmokeNoiseRootSignature();	// week 7: tileable 3D noise, generated once (compute)
 	// week 8 compute bloom chain: slot 0 = root constants b0 (8), 1 = SRV table t0, 2 = SRV table t1, 3 = UAV table u0, static samplers s0~s6

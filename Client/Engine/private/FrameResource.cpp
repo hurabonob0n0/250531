@@ -20,6 +20,7 @@ void CFrameResource::Initialize(ID3D12Device* device)
     m_PointLightBuffer = CUploadBuffer<Light>::Create(device, MAX_POINT_LIGHTS, false);
     // Week 8 debug lines (stride 32)
     m_DebugLineBuffer = CUploadBuffer<DebugLineVertex>::Create(device, MAX_DEBUG_LINE_VERTICES, false);
+    m_ParticleBuffer = CUploadBuffer<ParticleGPU>::Create(device, MAX_PARTICLES, false);
     // StructuredBuffer of bone matrices (no 256-byte alignment, stride 64)
     m_BonePaletteBuffer = CUploadBuffer<_float4x4>::Create(device, MAX_SKIN_MATRICES, false);
     m_ObjectBuffer = CUploadBuffer<ObjectData>::Create(device, MAX_OBJECT_DATA, false);
@@ -125,6 +126,7 @@ void CFrameResource::Free()
     Safe_Release(m_InstanceCB);
     Safe_Release(m_PointLightBuffer);
     Safe_Release(m_DebugLineBuffer);
+    Safe_Release(m_ParticleBuffer);
     Safe_Release(m_BonePaletteBuffer);
     Safe_Release(m_ObjectBuffer);
     Safe_Release(m_IndirectArgBuffer);

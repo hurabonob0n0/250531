@@ -258,7 +258,8 @@ static const float CHARACTER_CAM_HEIGHT   = 1.6f;	// 발 기준 카메라 높이
 static const float CHARACTER_CAM_TARGET_Y = 2.3f;	// 발 기준 바라보는 높이. 머리(1.8)보다 위를 봐서 화면 가운데 조준선 UI 가 캐릭터를 가리지 않게
 
 /*  F8 : 렌더링 스크린샷용 고정 카메라. 0 끔 → 1 탱크 3/4 근접 → 2 탱크 뒤 높은 곳에서 앞쪽 점광원 영역 내려다보기
-	→ 3 탱크 오른쪽 옆에서 낮게 궤도 보기(README 궤도 GIF) → 4 (8주차) 해 쪽을 보는 역광 구도(Bloom 스크린샷) → 0
+	→ 3 탱크 오른쪽 옆에서 낮게 궤도 보기(README 궤도 GIF) → 4 (8주차) 해 쪽을 보는 역광 구도(Bloom 스크린샷)
+	→ 5 (9주차) 오른쪽 뒤에서 앞쪽을 보는 발사·폭발 촬영 구도 → 0. 포수 모드(우클릭)에서도 쓸 수 있다
 	탱크 월드 행렬에도 스케일이 있으므로 LOOK/RIGHT 는 수평으로 눌러 정규화한다. */
 static int   s_iShowcaseCam = 0;
 
@@ -280,6 +281,33 @@ static void Place_Camera(CTransform* pTransform, CTerrain* pTerrain, _fvector vP
 	pTransform->Look_At(vTarget);
 }
 
+/* F8 고정 카메라 배치 (TPS, 그리고 9주차부터 포수 모드에서도: 발사·폭발을 밖에서 찍으려고) */
+static void Place_ShowcaseCamera(CTransform* m_TransformCom, CTerrain* m_Terrain, CTransform* m_TankTransform)
+{
+	_vector vTank  = m_TankTransform->Get_State(CTransform::STATE_POSITION);
+	_vector vLook  = XMVector3Normalize(XMVectorSetY(m_TankTransform->Get_State(CTransform::STATE_LOOK), 0.f));
+	_vector vRight = XMVector3Normalize(XMVectorSetY(m_TankTransform->Get_State(CTransform::STATE_RIGHT), 0.f));
+	_vector vUp    = XMVectorSet(0.f, 1.f, 0.f, 0.f);
+
+	if (s_iShowcaseCam == 1)		// 탱크 앞쪽 비스듬히, 가까이
+		Place_Camera(m_TransformCom, m_Terrain, vTank + vLook * 12.f + vRight * 9.f + vUp * 4.f, vTank + vUp * 1.5f, 2.f);
+	else if (s_iShowcaseCam == 2)	// 탱크 뒤 높은 곳에서 앞쪽(테스트 점광원 ±150 영역)을 내려다봄
+		Place_Camera(m_TransformCom, m_Terrain, vTank - vLook * 35.f + vUp * 28.f, vTank + vLook * 25.f, 5.f);
+	else if (s_iShowcaseCam == 3)	// 탱크 오른쪽 옆, 궤도 높이에서 차체를 따라감 → 궤도 링크·바퀴 움직임이 화면에 고정돼 보임
+		Place_Camera(m_TransformCom, m_Terrain, vTank + vRight * 9.f + vUp * 1.5f, vTank + vUp * 0.8f, 1.f);
+	else if (s_iShowcaseCam == 5)	// 9주차: 탱크 오른쪽 뒤에서 앞쪽 40 m 를 본다 (포구 이펙트와 포탄이 떨어지는 곳이 한 화면에)
+		Place_Camera(m_TransformCom, m_Terrain, vTank + vRight * 16.f - vLook * 8.f + vUp * 5.f, vTank + vLook * 38.f + vUp * 2.f, 2.f);
+	else
+	{
+		// 8주차: 해 반대편에서 탱크 너머 해를 본다 (탱크가 역광 실루엣, 해는 화면 위쪽). 해 방향 = -빛 방향 (PassCBSetting 과 같은 값)
+		_vector vSun = XMVector3Normalize(XMVectorSet(-0.57735f, 0.57735f, -0.57735f, 0.f));
+		_vector vSunFlat = XMVector3Normalize(XMVectorSetY(vSun, 0.f));
+		_vector vCam = vTank - vSunFlat * 16.f + vUp * 2.5f;
+		_vector vAim = XMVector3Normalize(vSunFlat * cosf(XMConvertToRadians(17.f)) + vUp * sinf(XMConvertToRadians(17.f)));
+		Place_Camera(m_TransformCom, m_Terrain, vCam, vCam + vAim * 10.f, 1.5f);
+	}
+}
+
 void CCamera_Free::Tick_For_TPS(float fTimeDelta)
 {
 	if (m_GameInstance->Key_Down(VK_F7))
@@ -289,7 +317,7 @@ void CCamera_Free::Tick_For_TPS(float fTimeDelta)
 	}
 	if (m_GameInstance->Key_Down(VK_F8))
 	{
-		s_iShowcaseCam = (s_iShowcaseCam + 1) % 5;
+		s_iShowcaseCam = (s_iShowcaseCam + 1) % 6;
 		s_bOrbitCharacter = false;
 	}
 
@@ -312,26 +340,7 @@ void CCamera_Free::Tick_For_TPS(float fTimeDelta)
 
 	if (s_iShowcaseCam != 0)
 	{
-		_vector vTank  = m_TankTransform->Get_State(CTransform::STATE_POSITION);
-		_vector vLook  = XMVector3Normalize(XMVectorSetY(m_TankTransform->Get_State(CTransform::STATE_LOOK), 0.f));
-		_vector vRight = XMVector3Normalize(XMVectorSetY(m_TankTransform->Get_State(CTransform::STATE_RIGHT), 0.f));
-		_vector vUp    = XMVectorSet(0.f, 1.f, 0.f, 0.f);
-
-		if (s_iShowcaseCam == 1)		// 탱크 앞쪽 비스듬히, 가까이
-			Place_Camera(m_TransformCom, m_Terrain, vTank + vLook * 12.f + vRight * 9.f + vUp * 4.f, vTank + vUp * 1.5f, 2.f);
-		else if (s_iShowcaseCam == 2)	// 탱크 뒤 높은 곳에서 앞쪽(테스트 점광원 ±150 영역)을 내려다봄
-			Place_Camera(m_TransformCom, m_Terrain, vTank - vLook * 35.f + vUp * 28.f, vTank + vLook * 25.f, 5.f);
-		else if (s_iShowcaseCam == 3)	// 탱크 오른쪽 옆, 궤도 높이에서 차체를 따라감 → 궤도 링크·바퀴 움직임이 화면에 고정돼 보임
-			Place_Camera(m_TransformCom, m_Terrain, vTank + vRight * 9.f + vUp * 1.5f, vTank + vUp * 0.8f, 1.f);
-		else
-		{
-			// 8주차: 해 반대편에서 탱크 너머 해를 본다 (탱크가 역광 실루엣, 해는 화면 위쪽). 해 방향 = -빛 방향 (PassCBSetting 과 같은 값)
-			_vector vSun = XMVector3Normalize(XMVectorSet(-0.57735f, 0.57735f, -0.57735f, 0.f));
-			_vector vSunFlat = XMVector3Normalize(XMVectorSetY(vSun, 0.f));
-			_vector vCam = vTank - vSunFlat * 16.f + vUp * 2.5f;
-			_vector vAim = XMVector3Normalize(vSunFlat * cosf(XMConvertToRadians(17.f)) + vUp * sinf(XMConvertToRadians(17.f)));
-			Place_Camera(m_TransformCom, m_Terrain, vCam, vCam + vAim * 10.f, 1.5f);
-		}
+		Place_ShowcaseCamera(m_TransformCom, m_Terrain, m_TankTransform);
 		return;
 	}
 
@@ -477,6 +486,12 @@ void CCamera_Free::Tick_For_FPS(float fTimeDelta)
 	m_Tank->Set_ShotMatrix(matforBox);
 	m_Tank->Set_PotapRotation(m_fYRot_FPS);
 	m_Tank->Set_PoSinpRotation(m_fXRot_FPS);
+
+	// 9주차 촬영용: 포수 모드에서도 F8 고정 카메라. 조준(포탑·포신 각)과 발사 위치는 위에서 이미 정했으므로 화면만 바꾼다
+	if (m_GameInstance->Key_Down(VK_F8))
+		s_iShowcaseCam = (s_iShowcaseCam + 1) % 6;
+	if (s_iShowcaseCam != 0)
+		Place_ShowcaseCamera(m_TransformCom, m_Terrain, m_TankTransform);
 
 }
 

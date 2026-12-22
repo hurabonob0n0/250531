@@ -287,6 +287,285 @@ void CBulletPath::Add_ExplosionLight(_fvector vPos)
 	CGameInstance::Get_Instance()->Add_PointLight(desc);
 }
 
+// 9주차 전투 이펙트 -------------------------------------------------------------------------
+// 예전: 8x8 스프라이트 시트 한 장(Effect.dds)을 40배 빌보드로 + 연기 빌보드 3장.
+// 지금: 엔진 파티클(CRenderer::Emit_Particle) 여러 층을 겹친다. 층마다 수명·속도·항력이 달라 시간에 따라 모양이 바뀐다
+//   발사 : 섬광 → 앞으로 뿜는 불길 → 포구 제퇴기 옆 불길 → 불꽃 튐 → 앞·옆으로 퍼지는 연기 (몇 초 남음)
+//   폭발 : 섬광 → 불덩이 → 불꽃 튐 → 흙 줄기·흙덩이 → 파편 → 땅을 따라 퍼지는 먼지 고리 → 위로 오르는 연기 기둥
+namespace
+{
+	unsigned int s_FxRand = 0x9E3779B9u;
+	float Rand01()
+	{
+		s_FxRand ^= s_FxRand << 13; s_FxRand ^= s_FxRand >> 17; s_FxRand ^= s_FxRand << 5;
+		return static_cast<float>(s_FxRand & 0xFFFFFF) / 16777216.f;
+	}
+	float RandRange(float a, float b) { return a + (b - a) * Rand01(); }
+	_vector RandUnit()			// 구 위 균일
+	{
+		const float z = RandRange(-1.f, 1.f);
+		const float a = RandRange(0.f, XM_2PI);
+		const float r = sqrtf(fmaxf(0.f, 1.f - z * z));
+		return XMVectorSet(r * cosf(a), z, r * sinf(a), 0.f);
+	}
+	_vector RandHemisphereUp(float upBias)	// 위쪽 반구, upBias 가 클수록 위로 모인다
+	{
+		_vector v = RandUnit();
+		v = XMVectorSetY(v, fabsf(XMVectorGetY(v)) + upBias);
+		return XMVector3Normalize(v);
+	}
+	_vector ConeDir(_fvector axis, float spread)	// axis 주변 원뿔 (spread = 대략 반각 라디안)
+	{
+		return XMVector3Normalize(XMVectorAdd(axis, XMVectorScale(RandUnit(), spread)));
+	}
+	_float3 F3(_fvector v) { _float3 f; XMStoreFloat3(&f, v); return f; }
+
+	void Emit_MuzzleFX(CRenderer* R, _fvector vPos, _fvector vDirIn)
+	{
+		using P = CRenderer::PARTICLE_DESC;
+		const _vector dir = XMVector3Normalize(vDirIn);
+		_vector side = XMVector3Cross(XMVectorSet(0.f, 1.f, 0.f, 0.f), dir);
+		side = (XMVectorGetX(XMVector3LengthSq(side)) < 1e-4f) ? XMVectorSet(1.f, 0.f, 0.f, 0.f) : XMVector3Normalize(side);
+		const _vector up = XMVector3Cross(dir, side);
+
+		// 섬광 두 장 (포구, 포구 앞 1.6m). 0.1초 안에 사라진다
+		for (int i = 0; i < 2; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_FLASH;
+			d.Position = F3(XMVectorAdd(vPos, XMVectorScale(dir, i * 1.6f)));
+			d.Size0 = i == 0 ? 4.2f : 3.0f; d.Size1 = d.Size0 * 1.3f;
+			d.Life = i == 0 ? 0.09f : 0.07f;
+			d.Color = { 14.f, 9.f, 4.2f, 1.f };
+			d.Rotation = RandRange(0.f, XM_2PI);
+			R->Emit_Particle(d);
+		}
+		// 앞으로 뿜는 불길: 빠르게 나가 항력으로 금방 멈추고 식는다
+		for (int i = 0; i < 10; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_FIRE;
+			d.Position = F3(vPos);
+			d.Velocity = F3(XMVectorScale(ConeDir(dir, 0.18f), RandRange(18.f, 48.f)));
+			d.Drag = 11.f;
+			d.Size0 = RandRange(0.4f, 0.8f); d.Size1 = RandRange(1.8f, 2.8f);
+			d.Life = RandRange(0.16f, 0.3f);
+			d.Color = { 1.4f, 1.4f, 1.4f, 1.f };
+			d.Rotation = RandRange(0.f, XM_2PI); d.Spin = RandRange(-3.f, 3.f);
+			R->Emit_Particle(d);
+		}
+		// 포구 제퇴기: 양옆으로 빠지는 불길과 연기
+		for (int s = -1; s <= 1; s += 2)
+		{
+			const _vector sd = XMVector3Normalize(XMVectorAdd(XMVectorScale(side, static_cast<float>(s)), XMVectorScale(dir, 0.25f)));
+			for (int i = 0; i < 3; ++i)
+			{
+				P d;
+				d.Type = CRenderer::PT_FIRE;
+				d.Position = F3(vPos);
+				d.Velocity = F3(XMVectorScale(ConeDir(sd, 0.2f), RandRange(10.f, 20.f)));
+				d.Drag = 12.f;
+				d.Size0 = 0.4f; d.Size1 = RandRange(1.2f, 1.8f);
+				d.Life = RandRange(0.12f, 0.2f);
+				d.Color = { 1.2f, 1.2f, 1.2f, 1.f };
+				R->Emit_Particle(d);
+			}
+			for (int i = 0; i < 4; ++i)
+			{
+				P d;
+				d.Type = CRenderer::PT_SMOKE;
+				d.Position = F3(vPos);
+				d.Velocity = F3(XMVectorAdd(XMVectorScale(ConeDir(sd, 0.35f), RandRange(5.f, 11.f)), XMVectorScale(up, 0.6f)));
+				d.Drag = 2.4f; d.Gravity = -0.03f;
+				d.Size0 = RandRange(0.6f, 1.0f); d.Size1 = RandRange(3.5f, 5.f);
+				d.Life = RandRange(1.8f, 3.2f);
+				d.Delay = 0.03f;
+				const float g = RandRange(0.4f, 0.5f);			// 사막 흙먼지가 섞인 회갈색
+				d.Color = { g, g * 0.94f, g * 0.85f, 0.45f };
+				d.Rotation = RandRange(0.f, XM_2PI); d.Spin = RandRange(-0.6f, 0.6f);
+				R->Emit_Particle(d);
+			}
+		}
+		// 앞으로 퍼지는 연기: 포구 바로 앞에 많이, 멀리 갈수록 적게 (속도를 제곱 분포로) → 덩어리가 끊기지 않고 이어진 구름
+		for (int i = 0; i < 24; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_SMOKE;
+			const float k = Rand01();
+			d.Position = F3(XMVectorAdd(vPos, XMVectorScale(dir, RandRange(0.f, 1.5f))));
+			d.Velocity = F3(XMVectorAdd(XMVectorScale(ConeDir(dir, 0.35f), 3.f + 19.f * k * k), XMVectorScale(RandUnit(), 1.8f)));
+			d.Drag = 2.2f; d.Gravity = -0.03f;
+			d.Size0 = RandRange(0.9f, 1.5f); d.Size1 = RandRange(3.8f, 6.f);
+			d.Life = RandRange(2.4f, 4.5f);
+			d.Delay = RandRange(0.02f, 0.08f);
+			const float g = RandRange(0.4f, 0.52f);
+			d.Color = { g, g * 0.94f, g * 0.85f, 0.5f };
+			d.Rotation = RandRange(0.f, XM_2PI); d.Spin = RandRange(-0.5f, 0.5f);
+			R->Emit_Particle(d);
+		}
+		// 불꽃 튐
+		for (int i = 0; i < 14; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_SPARK;
+			d.Position = F3(vPos);
+			d.Velocity = F3(XMVectorScale(ConeDir(dir, 0.25f), RandRange(35.f, 80.f)));
+			d.Drag = 1.6f; d.Gravity = 1.f;
+			d.Size0 = d.Size1 = RandRange(0.05f, 0.09f);
+			d.Stretch = 0.03f;
+			d.Life = RandRange(0.25f, 0.55f);
+			d.Color = { 1.f, 1.f, 1.f, 1.f };
+			R->Emit_Particle(d);
+		}
+	}
+
+	void Emit_ExplosionFX(CRenderer* R, _fvector vPos)
+	{
+		using P = CRenderer::PARTICLE_DESC;
+		const _vector up = XMVectorSet(0.f, 1.f, 0.f, 0.f);
+		const _vector center = XMVectorAdd(vPos, XMVectorScale(up, 0.6f));
+
+		// 섬광
+		{
+			P d;
+			d.Type = CRenderer::PT_FLASH;
+			d.Position = F3(XMVectorAdd(vPos, XMVectorScale(up, 1.2f)));
+			d.Size0 = 13.f; d.Size1 = 18.f;
+			d.Life = 0.14f;
+			d.Color = { 16.f, 10.f, 4.5f, 1.f };
+			d.Rotation = RandRange(0.f, XM_2PI);
+			R->Emit_Particle(d);
+		}
+		// 불덩이: 반구로 터져 나가다 항력으로 멈추고 살짝 떠오르며 식는다 (식은 부분은 그을음)
+		for (int i = 0; i < 16; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_FIRE;
+			const _vector v = RandHemisphereUp(0.35f);
+			d.Position = F3(XMVectorAdd(center, XMVectorScale(v, RandRange(0.f, 1.2f))));
+			d.Velocity = F3(XMVectorScale(v, RandRange(6.f, 17.f)));
+			d.Drag = 4.5f; d.Gravity = -0.12f;
+			d.Size0 = RandRange(1.2f, 2.2f); d.Size1 = RandRange(4.5f, 7.f);
+			d.Life = RandRange(0.55f, 0.95f);
+			d.Delay = RandRange(0.f, 0.05f);
+			d.Color = { 1.25f, 1.25f, 1.25f, 1.f };
+			d.Rotation = RandRange(0.f, XM_2PI); d.Spin = RandRange(-1.5f, 1.5f);
+			R->Emit_Particle(d);
+		}
+		// 위로 솟는 불기둥 (버섯 줄기)
+		for (int i = 0; i < 5; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_FIRE;
+			d.Position = F3(center);
+			d.Velocity = F3(XMVectorScale(ConeDir(up, 0.25f), RandRange(9.f, 16.f)));
+			d.Drag = 2.8f; d.Gravity = -0.1f;
+			d.Size0 = 1.5f; d.Size1 = RandRange(4.f, 5.5f);
+			d.Life = RandRange(0.75f, 1.0f);
+			d.Delay = RandRange(0.02f, 0.08f);
+			d.Color = { 1.1f, 1.1f, 1.1f, 1.f };
+			d.Rotation = RandRange(0.f, XM_2PI);
+			R->Emit_Particle(d);
+		}
+		// 불꽃 튐: 사방으로 튀어 중력으로 떨어진다
+		for (int i = 0; i < 44; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_SPARK;
+			d.Position = F3(center);
+			d.Velocity = F3(XMVectorScale(RandHemisphereUp(0.25f), RandRange(14.f, 46.f)));
+			d.Drag = 0.9f; d.Gravity = 1.f;
+			d.Size0 = d.Size1 = RandRange(0.06f, 0.12f);
+			d.Stretch = 0.035f;
+			d.Life = RandRange(0.6f, 1.5f);
+			d.Color = { 1.f, 1.f, 1.f, 1.f };
+			R->Emit_Particle(d);
+		}
+		// 흙 줄기: 위로 뿜는 흙을 속도 방향으로 늘여서
+		for (int i = 0; i < 26; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_DIRT;
+			const _vector v = XMVector3Normalize(XMVectorAdd(up, XMVectorScale(XMVectorSetY(RandUnit(), 0.f), 0.65f)));
+			d.Position = F3(XMVectorAdd(vPos, XMVectorScale(XMVectorSetY(RandUnit(), 0.f), 0.8f)));
+			d.Velocity = F3(XMVectorScale(v, RandRange(11.f, 27.f)));
+			d.Drag = 0.7f; d.Gravity = 1.f;
+			d.Size0 = RandRange(0.5f, 0.9f); d.Size1 = RandRange(1.2f, 2.f);
+			d.Stretch = 0.05f;
+			d.Life = RandRange(1.0f, 1.7f);
+			const float b = RandRange(0.8f, 1.15f);
+			d.Color = { 0.15f * b, 0.11f * b, 0.075f * b, 0.95f };
+			R->Emit_Particle(d);
+		}
+		// 흙덩이 구름 (뭉친 흙먼지)
+		for (int i = 0; i < 16; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_DIRT;
+			const _vector v = RandHemisphereUp(0.8f);
+			d.Position = F3(XMVectorAdd(vPos, XMVectorScale(v, 1.f)));
+			d.Velocity = F3(XMVectorScale(v, RandRange(5.f, 12.f)));
+			d.Drag = 1.6f; d.Gravity = 0.55f;
+			d.Size0 = RandRange(1.5f, 2.5f); d.Size1 = RandRange(4.f, 6.f);
+			d.Life = RandRange(1.3f, 2.2f);
+			d.Delay = 0.03f;
+			const float b = RandRange(0.85f, 1.2f);
+			d.Color = { 0.2f * b, 0.155f * b, 0.11f * b, 0.85f };
+			d.Rotation = RandRange(0.f, XM_2PI); d.Spin = RandRange(-0.8f, 0.8f);
+			R->Emit_Particle(d);
+		}
+		// 파편 (돌·흙 조각): 돌면서 날아가 떨어진다
+		for (int i = 0; i < 28; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_DEBRIS;
+			d.Position = F3(center);
+			d.Velocity = F3(XMVectorScale(RandHemisphereUp(0.5f), RandRange(8.f, 24.f)));
+			d.Drag = 0.25f; d.Gravity = 1.f;
+			d.Size0 = d.Size1 = RandRange(0.12f, 0.32f);
+			d.Life = RandRange(1.3f, 2.4f);
+			const float b = RandRange(0.7f, 1.3f);
+			d.Color = { 0.07f * b, 0.06f * b, 0.05f * b, 1.f };
+			d.Rotation = RandRange(0.f, XM_2PI); d.Spin = RandRange(-14.f, 14.f);
+			R->Emit_Particle(d);
+		}
+		// 땅을 따라 퍼지는 먼지 고리 (폭풍)
+		for (int i = 0; i < 20; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_DUST;
+			const float a = XM_2PI * (i + Rand01() * 0.6f) / 20.f;
+			const _vector out = XMVectorSet(cosf(a), 0.f, sinf(a), 0.f);
+			d.Position = F3(XMVectorAdd(XMVectorAdd(vPos, XMVectorScale(out, 1.5f)), XMVectorScale(up, 0.5f)));
+			d.Velocity = F3(XMVectorAdd(XMVectorScale(out, RandRange(10.f, 17.f)), XMVectorScale(up, RandRange(0.5f, 1.5f))));
+			d.Drag = 2.6f; d.Gravity = -0.02f;
+			d.Size0 = RandRange(1.5f, 2.5f); d.Size1 = RandRange(6.f, 8.5f);
+			d.Life = RandRange(2.6f, 4.0f);
+			d.Delay = RandRange(0.02f, 0.06f);
+			const float b = RandRange(0.9f, 1.1f);
+			d.Color = { 0.46f * b, 0.39f * b, 0.3f * b, 0.55f };
+			d.Rotation = RandRange(0.f, XM_2PI); d.Spin = RandRange(-0.4f, 0.4f);
+			R->Emit_Particle(d);
+		}
+		// 위로 오르는 연기 기둥: 불덩이가 식은 뒤 남는 짙은 회갈색 연기
+		for (int i = 0; i < 18; ++i)
+		{
+			P d;
+			d.Type = CRenderer::PT_SMOKE;
+			d.Position = F3(XMVectorAdd(vPos, XMVectorAdd(XMVectorScale(up, RandRange(1.f, 4.f)), XMVectorScale(XMVectorSetY(RandUnit(), 0.f), 1.5f))));
+			d.Velocity = F3(XMVectorAdd(XMVectorScale(up, RandRange(2.f, 6.f)), XMVectorScale(XMVectorSetY(RandUnit(), 0.f), 1.6f)));
+			d.Drag = 0.7f; d.Gravity = -0.05f;
+			d.Size0 = RandRange(2.5f, 4.f); d.Size1 = RandRange(8.f, 12.f);
+			d.Life = RandRange(4.f, 7.f);
+			d.Delay = RandRange(0.2f, 0.6f);
+			const float g = RandRange(0.17f, 0.3f);
+			d.Color = { g, g * 0.94f, g * 0.88f, 0.7f };
+			d.Rotation = RandRange(0.f, XM_2PI); d.Spin = RandRange(-0.3f, 0.3f);
+			R->Emit_Particle(d);
+		}
+	}
+}
+
 // Handle_S_BULLET_ADD 와 같은 연출 + 머즐 플래시 점광원
 void CBulletPath::Spawn_Shot(uint8 ownerTankIndex, _fvector vPos, _fvector vDir)
 {
@@ -302,12 +581,9 @@ void CBulletPath::Spawn_Shot(uint8 ownerTankIndex, _fvector vPos, _fvector vDir)
 	const float PosY = XMVectorGetY(vPos);
 	const float PosZ = XMVectorGetZ(vPos);
 
-	_matrix mat = XMMatrixTranslation(PosX, PosY + 0.5f, PosZ);
-	pGameInstance->AddObject("SmokeEffect", "Effect", &mat);
-	mat = XMMatrixTranslation(PosX + 0.1f, PosY + 0.6f, PosZ + 0.1f);
-	pGameInstance->AddObject("SmokeEffect", "Effect", &mat);
-	mat = XMMatrixTranslation(PosX - 0.1f, PosY + 0.6f, PosZ - 0.1f);
-	pGameInstance->AddObject("SmokeEffect", "Effect", &mat);
+	// 9주차: 예전 연기 빌보드 3장 → 파티클 발사 이펙트
+	if (CRenderer* pRenderer = pGameInstance->Get_MainRenderer())
+		Emit_MuzzleFX(pRenderer, vPos, vDir);
 
 	auto* FM = FMOD_Manager::Get_Instance();
 	AudioVec3 p{ PosX, PosY, PosZ };
@@ -324,9 +600,9 @@ void CBulletPath::Spawn_Shot(uint8 ownerTankIndex, _fvector vPos, _fvector vDir)
 // Handle_S_WEAPON_HIT 와 같은 연출 + 폭발 점광원
 void CBulletPath::Spawn_Explosion(_fvector vPos)
 {
-	_matrix Hit_Matrix = XMMatrixIdentity();
-	Hit_Matrix.r[3] = XMVectorSetW(vPos, 1.f);
-	CGameInstance::Get_Instance()->AddObject("Effect", "Effect", &Hit_Matrix);
+	// 9주차: 예전 스프라이트 시트 빌보드 → 파티클 폭발 이펙트
+	if (CRenderer* pRenderer = CGameInstance::Get_Instance()->Get_MainRenderer())
+		Emit_ExplosionFX(pRenderer, vPos);
 
 	// 7주차: 폭발이 연막을 밀어낸다 (반지름 5.5m 구멍, 3초 동안 다시 메워짐)
 	_float3 blast;

@@ -53,7 +53,7 @@ static bool  FreezeCulling = false;    // Q : 컬링 카메라 고정 (고정한
 static _float4x4 FrozenViewProj[CULL_PASS_COUNT];    // 패스별 고정한 ViewProj (8주차: 캐스케이드 3 + 메인)
 static bool  GpuCulling = true;        // C : GPU 절두체 컬링 켜기/끄기 (끄면 CS 가 검사 없이 전부 '보임'으로 쓴다. 전/후 측정용)
 static bool  HideUI = false;           // F9 : UI(조준선, 체력바, 나침반) 숨기기. 스크린샷·영상 촬영용
-static int   SmokeView = 0;            // F6 : 연막 보기 (0 보통, 1 복셀만 = 플러드 필 결과, 2 끔)
+static int   SmokeView = 0;            // F6 : 연막 보기 (0 보통, 1 복셀만 = 플러드 필 결과, 2 끔, 3 보통 + 이펙트 가림 끔 = 9주차 수정 전 비교용)
 static const int GBUFFER_THUMBNAIL_COUNT = 5;   // 알베도, 노멀, 광택, 발광, 깊이
 
 // 이번 프레임 점광원 개수 (Render() 시작에서 CLightMgr 가 FrameResource 버퍼에 올린 수)
@@ -1201,7 +1201,7 @@ void CRenderer::Handle_DebugKeys()
     if (m_GameInstance->Key_Down('H'))
         ShowGBufferThumbnails = !ShowGBufferThumbnails;
     if (m_GameInstance->Key_Down(VK_F6))
-        SmokeView = (SmokeView + 1) % 3;
+        SmokeView = (SmokeView + 1) % 4;
 
     if (m_GameInstance->Key_Down(VK_F9))
         HideUI = !HideUI;
@@ -1315,6 +1315,8 @@ void CRenderer::Render_Scene_Forward()
 
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BulletPathPSO"));
     Render_BulletPath();
+    if (DebugMode == 0)
+        Render_Particles();                 // 9주차 전투 이펙트 (반투명 다음, 뒤→앞)
     End_GpuTimer(GT_TRANSPARENT);
 }
 
@@ -1449,6 +1451,8 @@ void CRenderer::Render_Scene_Deferred()
 
         m_CommandList->SetPipelineState(m_GameInstance->GetPSO("BulletPathPSO"));
         Render_BulletPath();
+
+        Render_Particles();                 // 9주차 전투 이펙트 (반투명 다음, 뒤→앞)
     }
     else
     {
@@ -1612,7 +1616,7 @@ void CRenderer::Update_StatusConsole()
         m_StaticInstances.size(), m_StaticCullRanges[IPASS_SHADOW0].Count * SHADOW_CASCADE_COUNT, m_StaticCullRanges[IPASS_MAIN].Count, m_StaticArgCount, m_TrampleWidth, m_TrampleWidth);
     swprintf_s(lines[n++], L" 경계 구 보기    [Z] / 고정 [Q] : %s / %s", ShowCullSpheres ? L"켬 (초록 그려짐, 빨강 잘림)" : L"끔", FreezeCulling ? L"컬링 카메라 고정 (노란 절두체)" : L"카메라 따라감");
     {
-        static const wchar_t* smokeViewNames[3] = { L"보통", L"복셀만 (플러드 필 결과, 노이즈 없음)", L"끔" };
+        static const wchar_t* smokeViewNames[4] = { L"보통", L"복셀만 (플러드 필 결과, 노이즈 없음)", L"끔", L"보통, 이펙트 가림 끔 (수정 전 비교)" };
         swprintf_s(lines[n++], L" 연막 [E 던지기] / 보기 [F6]   : %u개 / %s  (마지막 플러드 필 %u칸, 흘러내림 %.1f m, CPU %.2f ms)",
             m_SmokeActiveCount, smokeViewNames[SmokeView], m_LastSmokeFilled, m_LastSmokeDrop, m_LastSmokeFillMs);
     }
@@ -2024,6 +2028,132 @@ void CRenderer::Add_DebugLine(const _float3& vFrom, const _float3& vTo, const _f
 }
 
 // HDR RT 에 깊이 테스트 없이 선을 그린다 (CullDebugRS 재사용: slot 0 = ViewProj, slot 1·2 = 선 정점 버퍼)
+// 9주차 전투 이펙트 파티클 --------------------------------------------------------------
+// 시계는 연막·풀과 같은 m_GrassTime (게임이 매 프레임 fTimeDelta 만큼 올린다)
+void CRenderer::Emit_Particle(const PARTICLE_DESC& desc)
+{
+    if (desc.Life <= 0.f || desc.Type >= PT_END)
+        return;
+    if (m_Particles.size() >= MAX_PARTICLES)
+    {
+        // 꽉 찼으면 다 산 것부터 치운다 (G-Buffer 보기처럼 Render_Particles 가 안 불린 프레임이 길었을 때)
+        const float now = m_GrassTime;
+        m_Particles.erase(std::remove_if(m_Particles.begin(), m_Particles.end(),
+            [now](const PARTICLE& p) { return now - p.SpawnTime - p.Desc.Delay > p.Desc.Life; }), m_Particles.end());
+        if (m_Particles.size() >= MAX_PARTICLES)
+            return;
+    }
+    PARTICLE p{ desc, m_GrassTime };
+    if (p.Desc.Seed == 0.f)
+    {
+        m_ParticleSeed = m_ParticleSeed * 1664525u + 1013904223u;      // 모양 노이즈 위치만 다르게 (값은 0~100)
+        p.Desc.Seed = static_cast<float>((m_ParticleSeed >> 8) & 0xFFFF) / 655.35f + 0.01f;
+    }
+    m_Particles.push_back(p);
+}
+
+void CRenderer::Render_Particles()
+{
+    if (m_Particles.empty())
+        return;
+
+    // (1) 나이로 지금 상태 계산 + 다 산 것 지우기. 항력 k, 중력 g 일 때
+    //     v(t) = (v0 - g/k) e^(-kt) + g/k,   p(t) = p0 + (v0 - g/k)(1 - e^(-kt))/k + (g/k) t   (k = 0 이면 등가속도)
+    const float now = m_GrassTime;
+    const _float3 eye = m_GameInstance->Get_CameraEye();
+    m_ParticleUpload.clear();
+    m_ParticleOrder.clear();
+    size_t alive = 0;
+    for (size_t i = 0; i < m_Particles.size(); ++i)
+    {
+        const PARTICLE& part = m_Particles[i];
+        const PARTICLE_DESC& d = part.Desc;
+        const float age = now - part.SpawnTime - d.Delay;
+        if (age > d.Life)
+            continue;                       // 지움 (아래에서 살아 있는 것만 앞으로 당긴다)
+        m_Particles[alive++] = part;
+        if (age < 0.f)
+            continue;                       // 아직 안 나타남
+
+        const XMVECTOR p0 = XMLoadFloat3(&d.Position);
+        const XMVECTOR v0 = XMLoadFloat3(&d.Velocity);
+        const XMVECTOR g = XMVectorSet(0.f, -9.8f * d.Gravity, 0.f, 0.f);
+        XMVECTOR pos, vel;
+        if (d.Drag > 1e-3f)
+        {
+            const float e = expf(-d.Drag * age);
+            const XMVECTOR term = XMVectorScale(g, 1.f / d.Drag);       // 끝 속도 g/k
+            const XMVECTOR v0m = XMVectorSubtract(v0, term);
+            pos = XMVectorAdd(p0, XMVectorAdd(XMVectorScale(v0m, (1.f - e) / d.Drag), XMVectorScale(term, age)));
+            vel = XMVectorAdd(XMVectorScale(v0m, e), term);
+        }
+        else
+        {
+            pos = XMVectorAdd(p0, XMVectorAdd(XMVectorScale(v0, age), XMVectorScale(g, 0.5f * age * age)));
+            vel = XMVectorAdd(v0, XMVectorScale(g, age));
+        }
+
+        const float a01 = age / d.Life;
+        const float grow = 1.f - powf(1.f - a01, 2.5f);                // 처음에 빨리 커지고 끝에 천천히
+        ParticleGPU gp{};
+        XMStoreFloat3(&gp.Position, pos);
+        XMStoreFloat3(&gp.Velocity, vel);
+        gp.Size = d.Size0 + (d.Size1 - d.Size0) * grow;
+        gp.Rotation = d.Rotation + d.Spin * age;
+        gp.Color = d.Color;
+        gp.Age = a01;
+        gp.Type = d.Type;
+        gp.Stretch = d.Stretch;
+        gp.Seed = d.Seed;
+
+        const float dx = gp.Position.x - eye.x, dy = gp.Position.y - eye.y, dz = gp.Position.z - eye.z;
+        m_ParticleOrder.emplace_back(dx * dx + dy * dy + dz * dz, static_cast<_uint>(m_ParticleUpload.size()));
+        m_ParticleUpload.push_back(gp);
+    }
+    m_Particles.resize(alive);
+    if (m_ParticleUpload.empty())
+        return;
+
+    // (2) 뒤→앞 (반투명끼리 겹칠 때 먼 것부터). 수백 개라 CPU 정렬로 충분하다
+    std::sort(m_ParticleOrder.begin(), m_ParticleOrder.end(),
+        [](const std::pair<float, _uint>& a, const std::pair<float, _uint>& b) { return a.first > b.first; });
+    CFrameResource* pFrame = m_GameInstance->Get_Current_FrameResource();
+    const UINT count = static_cast<UINT>(min(m_ParticleOrder.size(), static_cast<size_t>(MAX_PARTICLES)));
+    for (UINT i = 0; i < count; ++i)
+        pFrame->m_ParticleBuffer->CopyData(static_cast<int>(i), m_ParticleUpload[m_ParticleOrder[i].second]);
+
+    // (3) 그리기: 깊이는 SRV 로 읽기만 (DSV 없음). PS 가 씬 깊이와 비교해 가리고 가까울수록 옅게(부드러운 파티클)
+    CScopedGpuEvent gpuEvent(m_CommandList, L"Combat FX Particles");
+    ID3D12Resource* pDepth = m_GameInstance->Get_DepthStencilBuffer();
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
+        D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+
+    CRenderTarget* pHDR = m_GameInstance->m_HDRTarget;
+    pHDR->Bind_as_Output(m_CommandList);
+    m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("ParticleRS"));
+    m_CommandList->SetPipelineState(m_GameInstance->GetPSO("ParticlePSO"));
+    m_CommandList->SetGraphicsRootConstantBufferView(0, pFrame->m_PassCB->Resource()->GetGPUVirtualAddress());   // PassCB 0 = 메인 카메라
+    m_CommandList->SetGraphicsRootShaderResourceView(1, pFrame->m_ParticleBuffer->Resource()->GetGPUVirtualAddress());
+    m_CommandList->SetGraphicsRootDescriptorTable(2, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_DEPTH));
+    m_CommandList->SetGraphicsRootDescriptorTable(3, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_SMOKE_RT));
+    m_CommandList->SetGraphicsRootDescriptorTable(4, m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_SMOKE_DEPTH));
+    struct { UINT SmokeActive; float Time; float Pad0, Pad1; } pc{ (m_SmokeDrawn && SmokeView < 2) ? 1u : 0u, now, 0.f, 0.f };    // F6 3 = 가림 끔 (수정 전 비교)
+    m_CommandList->SetGraphicsRoot32BitConstants(5, 4, &pc, 0);
+    m_CommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_CommandList->DrawInstanced(6, count, 0, 0);
+
+    // 되돌리기: 깊이 DEPTH_WRITE, HDR + DSV, DefaultRS (뒤의 디버그 보기·Hi-Z 가 이어서 쓴다)
+    m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE));
+    m_GameInstance->Set_ViewPort_and_ScissorRect();
+    const D3D12_CPU_DESCRIPTOR_HANDLE hdrRtv = pHDR->Get_RTV();
+    const D3D12_CPU_DESCRIPTOR_HANDLE dsv = m_GameInstance->DepthStencilView();
+    m_CommandList->OMSetRenderTargets(1, &hdrRtv, TRUE, &dsv);
+    Bind_DefaultRS_for_MainPass();
+    static const _uint skyTexIndex = m_GameInstance->Find_Texture("SkyBox");
+    m_CommandList->SetGraphicsRootDescriptorTable(3, m_GameInstance->Get_TextureGpuHandle(skyTexIndex));    // RS 를 다시 걸어 slot 3 큐브맵이 풀렸다
+}
+
 void CRenderer::Render_DebugLines()
 {
     if (m_DebugLines.empty())
@@ -2761,7 +2891,12 @@ bool CRenderer::Create_SmokeResources()
     m_SmokeTarget = CRenderTarget::Create((m_GameInstance->Get_ClientWidth() + 1) / 2, (m_GameInstance->Get_ClientHeight() + 1) / 2,
         HDR_FORMAT, clear, m_GameInstance->Get_EngineRtv(RTV_SLOT_SMOKE),
         m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_SMOKE_RT), m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_SMOKE_RT));
-    return m_SmokeTarget != nullptr;
+    // 9주차: 레이마칭 두 번째 출력 = 연막이 시작·끝나는 거리 (전투 이펙트 파티클이 연막 뒤에 있으면 그만큼 가린다)
+    const FLOAT clearRange[4] = { 0.f, 0.f, 0.f, 0.f };
+    m_SmokeDepthTarget = CRenderTarget::Create((m_GameInstance->Get_ClientWidth() + 1) / 2, (m_GameInstance->Get_ClientHeight() + 1) / 2,
+        DXGI_FORMAT_R16G16_FLOAT, clearRange, m_GameInstance->Get_EngineRtv(RTV_SLOT_SMOKE_DEPTH),
+        m_GameInstance->Get_EngineSrvCpuHandle(SRV_SLOT_SMOKE_DEPTH), m_GameInstance->Get_EngineSrvGpuHandle(SRV_SLOT_SMOKE_DEPTH));
+    return m_SmokeTarget != nullptr && m_SmokeDepthTarget != nullptr;
 }
 
 void CRenderer::Release_Smoke()
@@ -2774,6 +2909,7 @@ void CRenderer::Release_Smoke()
     Safe_Release(m_SmokeNoiseTex);
     Safe_Release(m_SmokeCarveTex);
     Safe_Release(m_SmokeTarget);
+    Safe_Release(m_SmokeDepthTarget);
 }
 
 _int CRenderer::Spawn_Smoke(const _float3& center, const std::function<float(float, float)>& groundHeight)
@@ -3006,6 +3142,7 @@ void CRenderer::Dispatch_SmokeCarve()
 void CRenderer::Render_Smoke(UINT pointLightCount)
 {
     m_SmokeActiveCount = 0;
+    m_SmokeDrawn = false;
     if (m_SmokeVoxelTex == nullptr || !m_SmokeNoiseReady || m_SmokeVoxelState != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
         || m_SmokeCarveState != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
         return;
@@ -3068,7 +3205,7 @@ void CRenderer::Render_Smoke(UINT pointLightCount)
     cb.PointLightCount = min(pointLightCount, 8u);
     cb.AmbientBoost = 0.9f;     // 씬 조명이 어두워서(해 0.3) 연기만 하얗게 뜨지 않게. 아래쪽이 자기 그림자로 어두워지는 게 보이는 정도
     cb.SunBoost = 1.6f;
-    cb.View = static_cast<UINT>(SmokeView);
+    cb.View = static_cast<UINT>(SmokeView == 3 ? 0 : SmokeView);
 
     CFrameResource* pFrame = m_GameInstance->Get_Current_FrameResource();
     pFrame->m_SmokeCB->CopyData(0, cb);
@@ -3079,9 +3216,12 @@ void CRenderer::Render_Smoke(UINT pointLightCount)
     m_CommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(pDepth,
         D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));     // 레이를 불투명 물체 앞에서 멈춘다
 
-    // (1) 레이마칭: 절반 해상도 RT 에 (산란광, 투과율)
+    // (1) 레이마칭: 절반 해상도 RT 에 (산란광, 투과율) + 9주차 두 번째 RT 에 (연막 시작 거리, 끝 거리)
     m_SmokeTarget->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    m_SmokeTarget->Bind_as_Output(m_CommandList);
+    m_SmokeDepthTarget->Transition(m_CommandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    m_SmokeTarget->Bind_as_Output(m_CommandList);       // 뷰포트 = 절반 해상도
+    const D3D12_CPU_DESCRIPTOR_HANDLE smokeRtvs[2] = { m_SmokeTarget->Get_RTV(), m_SmokeDepthTarget->Get_RTV() };
+    m_CommandList->OMSetRenderTargets(2, smokeRtvs, FALSE, nullptr);
     m_CommandList->SetGraphicsRootSignature(m_GameInstance->GetRootSignature("SmokeRS"));
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SmokeRaymarchPSO"));
     m_CommandList->SetGraphicsRootConstantBufferView(0, pFrame->m_SmokeCB->Resource()->GetGPUVirtualAddress());
@@ -3097,6 +3237,8 @@ void CRenderer::Render_Smoke(UINT pointLightCount)
 
     // (2) 합성: 전체 해상도 HDR RT 에. 결과 = 씬 x 투과율 + 산란광 (깊이가 비슷한 절반 해상도 텍셀만 섞는다)
     m_SmokeTarget->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    m_SmokeDepthTarget->Transition(m_CommandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    m_SmokeDrawn = true;
     CRenderTarget* pHDR = m_GameInstance->m_HDRTarget;
     pHDR->Bind_as_Output(m_CommandList);
     m_CommandList->SetPipelineState(m_GameInstance->GetPSO("SmokeCompositePSO"));

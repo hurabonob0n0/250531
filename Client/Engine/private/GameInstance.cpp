@@ -44,6 +44,7 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_RootSignatureMgr->Register("CullDebugRS", CRootSignature::Create()->CreateCullDebugRootSignature());	// 3단계 경계 구 디버그 보기
 	m_RootSignatureMgr->Register("TrampleRS", CRootSignature::Create()->CreateTrampleRootSignature());		// 6주차 풀 눌림 맵 (compute)
 	m_RootSignatureMgr->Register("SmokeRS", CRootSignature::Create()->CreateSmokeRootSignature());			// 7주차 볼류메트릭 연막
+	m_RootSignatureMgr->Register("ParticleRS", CRootSignature::Create()->CreateParticleRootSignature());	// 9주차 전투 이펙트 파티클
 	m_RootSignatureMgr->Register("SmokeNoiseRS", CRootSignature::Create()->CreateSmokeNoiseRootSignature());	// 7주차 연막 노이즈 (compute, 한 번)
 	m_RootSignatureMgr->Register("SmokeCarveRS", CRootSignature::Create()->CreateSmokeCarveRootSignature());	// 7주차 탱크가 연막을 헤침 (compute, 매 프레임)
 	m_RootSignatureMgr->Register("BloomCSRS", CRootSignature::Create()->CreateBloomComputeRootSignature());	// 8주차 Compute Bloom 체인
@@ -121,6 +122,8 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 	m_ShaderMgr->AddShader("CullDebugVS", CShader::ST_VS, L"../bin/Shaders1/CullDebug.hlsl", nullptr);
 	m_ShaderMgr->AddShader("CullDebugPS", CShader::ST_PS, L"../bin/Shaders1/CullDebug.hlsl", nullptr);
 	m_ShaderMgr->AddShader("DebugLineVS", CShader::ST_VS, L"../bin/Shaders1/DebugLine.hlsl", nullptr);	// 8주차 디버그 선 (뼈)
+	m_ShaderMgr->AddShader("ParticleVS", CShader::ST_VS, L"../bin/Shaders1/Particle.hlsl", nullptr);	// 9주차 전투 이펙트 파티클
+	m_ShaderMgr->AddShader("ParticlePS", CShader::ST_PS, L"../bin/Shaders1/Particle.hlsl", nullptr);
 	m_ShaderMgr->AddShader("DebugLinePS", CShader::ST_PS, L"../bin/Shaders1/DebugLine.hlsl", nullptr);
 	// 6주차 풀숲: 덤불 메시의 풀잎을 정점 셰이더가 휘게 만든다 (바람 + 눌림 맵). PS 는 DefaultPS / GBufferPS 그대로
 	{
@@ -447,6 +450,18 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 
 		// 경계 구 디버그 보기: 선, 정점 버퍼 없음, HDR RT 에 깊이 테스트만 (쓰기 안 함)
 		// 8주차 디버그 선: CullDebugRS 재사용, 깊이 테스트 끔 (몸 안의 뼈도 보이게)
+		// 9주차 전투 이펙트 파티클: 프리멀티플라이드 알파 한 패스, DSV 없음 (PS 가 깊이로 직접 가림)
+		m_PSOMgr->AddPSO("ParticlePSO", CPSO::Create()->
+			SetNoInputLayout()->
+			SetVS(m_ShaderMgr->GetShaderObj("ParticleVS"))->
+			SetPS(m_ShaderMgr->GetShaderObj("ParticlePS"))->
+			SetRS(m_RootSignatureMgr->Get("ParticleRS"))->
+			SetRTVFormat(HDR_FORMAT)->
+			SetNoDepthStencil()->
+			set_Cull_None()->
+			set_Blend_Premultiplied()->
+			Create_PSO());
+
 		m_PSOMgr->AddPSO("DebugLinePSO", CPSO::Create()->
 			SetNoInputLayout()->
 			SetLineTopology()->
@@ -505,12 +520,14 @@ void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 			m_RootSignatureMgr->Get("TrampleRS"), m_ShaderMgr->GetShaderObj("TrackMarkCS")));
 
 		// 7주차 볼류메트릭 연막: (1) 레이마칭 → 절반 해상도 RT (rgb 산란광, a 투과율)  (2) 깊이 맞춰 올려서 HDR RT 에 합성
+		// 9주차: 두 번째 출력 = 연막 앞·뒤 거리 (파티클이 연막 뒤에 있는지 본다)
+		const DXGI_FORMAT smokeFormats[2] = { HDR_FORMAT, DXGI_FORMAT_R16G16_FLOAT };
 		m_PSOMgr->AddPSO("SmokeRaymarchPSO", CPSO::Create()->
 			SetNoInputLayout()->
 			SetVS(m_ShaderMgr->GetShaderObj("SmokeVS"))->
 			SetPS(m_ShaderMgr->GetShaderObj("SmokePS"))->
 			SetRS(m_RootSignatureMgr->Get("SmokeRS"))->
-			SetRTVFormat(HDR_FORMAT)->
+			SetRTVFormats(2, smokeFormats)->
 			SetNoDepthStencil()->
 			set_Cull_None()->
 			Create_PSO());

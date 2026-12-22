@@ -250,6 +250,25 @@ CPSO* CPSO::set_Blend_Transmittance()
     return this;
 }
 
+// 9주차 파티클: 프리멀티플라이드 알파. 셰이더가 rgb 에 미리 불투명도를 곱해 둔다 → 불꽃(a 0, 빛만 더함)과 연기(a > 0, 뒤를 가림)를
+// 블렌드 상태를 바꾸지 않고 한 번에 뒤→앞으로 그린다
+CPSO* CPSO::set_Blend_Premultiplied()
+{
+    D3D12_RENDER_TARGET_BLEND_DESC blenddesc{};
+    blenddesc.BlendEnable = TRUE;
+    blenddesc.LogicOpEnable = FALSE;
+    blenddesc.SrcBlend = D3D12_BLEND_ONE;
+    blenddesc.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    blenddesc.BlendOp = D3D12_BLEND_OP_ADD;
+    blenddesc.SrcBlendAlpha = D3D12_BLEND_ZERO;
+    blenddesc.DestBlendAlpha = D3D12_BLEND_ONE;
+    blenddesc.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    blenddesc.LogicOp = D3D12_LOGIC_OP_NOOP;
+    blenddesc.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    m_PsoDesc.BlendState.RenderTarget[0] = blenddesc;
+    return this;
+}
+
 CPSO* CPSO::set_Blend_Additive()
 {
     D3D12_RENDER_TARGET_BLEND_DESC blenddesc{};

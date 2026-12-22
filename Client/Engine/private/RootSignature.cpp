@@ -339,6 +339,38 @@ CRootSignature* CRootSignature::CreateCullDebugRootSignature()
 }
 
 // 풀 눌림 맵 Compute (6주차, Shaders1/Trample.hlsl). 맵 전체를 회복시키고 탱크 발자국을 찍는다
+// 9주차 전투 이펙트 파티클. 정점 버퍼 없이 SV_VertexID(6) x 인스턴스(파티클). DSV 를 안 걸고 PS 가 씬 깊이로 직접 가린다(부드러운 파티클)
+CRootSignature* CRootSignature::CreateParticleRootSignature()
+{
+	Push(D3D12_ROOT_PARAMETER_TYPE_CBV, 1, 0, D3D12_SHADER_VISIBILITY_ALL);						// slot 0: b1 PassCB (카메라, 해, 앰비언트)
+	Push(D3D12_ROOT_PARAMETER_TYPE_SRV, 0, 4, D3D12_SHADER_VISIBILITY_ALL);						// slot 1: t0 space4 파티클 (FrameResource m_ParticleBuffer). VS·PS 둘 다 읽는다
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 4, 1, D3D12_SHADER_VISIBILITY_PIXEL);			// slot 2: t1 space4 씬 깊이
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 4, 1, D3D12_SHADER_VISIBILITY_PIXEL);			// slot 3: t2 space4 연막 결과 (a = 투과율)
+	PushTable(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 4, 1, D3D12_SHADER_VISIBILITY_PIXEL);			// slot 4: t3 space4 연막 앞·뒤 거리
+	Push(D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, 0, 4, D3D12_SHADER_VISIBILITY_PIXEL, 4);		// slot 5: b0 space4 (연막 있음, 시간, 0, 0)
+
+	D3D12_ROOT_SIGNATURE_DESC rootSignatureDesc{};
+	rootSignatureDesc.NumParameters		= static_cast<UINT>(mParams.size());
+	rootSignatureDesc.pParameters		= mParams.data();
+	rootSignatureDesc.NumStaticSamplers = 0;			// 텍스처는 Load 로만 읽고 모양은 셰이더가 노이즈로 만든다
+	rootSignatureDesc.pStaticSamplers	= nullptr;
+	rootSignatureDesc.Flags				= D3D12_ROOT_SIGNATURE_FLAG_NONE;
+
+	ID3DBlob* signatureBlob = nullptr;
+	ID3DBlob* errBlob = nullptr;
+	HRESULT hr = D3D12SerializeRootSignature(&rootSignatureDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signatureBlob, &errBlob);
+	if (errBlob)
+		OutputDebugStringA(static_cast<const char*>(errBlob->GetBufferPointer()));
+	if (SUCCEEDED(hr))
+		GETDEVICE->CreateRootSignature(0, signatureBlob->GetBufferPointer(), signatureBlob->GetBufferSize(), IID_PPV_ARGS(&m_RootSignature));
+	else
+		MSG_BOX("Failed to Serialize : Particle RootSignature");
+
+	Safe_Release(signatureBlob);
+	Safe_Release(errBlob);
+	return this;
+}
+
 // 7주차 볼류메트릭 연막. 레이마칭(절반 해상도)과 합성(전체 해상도) 두 패스가 같이 쓴다
 // slot 1, 2 는 DefaultRS 와 같게 둬서 Set_CurrentFramePBMats(0) (PassCB = slot 1, 머티리얼 = slot 2) 를 그대로 쓴다
 CRootSignature* CRootSignature::CreateSmokeRootSignature()

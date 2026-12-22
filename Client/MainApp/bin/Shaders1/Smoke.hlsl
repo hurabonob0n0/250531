@@ -1,6 +1,7 @@
 //=============================================================================
 // 7주차 볼류메트릭 연막 (CS2 연막탄 방식)
-//   PS (기본)         : 절반 해상도 레이마칭 → SV_Target = (연기가 카메라 쪽으로 산란한 빛, 투과율)
+//   PS (기본)         : 절반 해상도 레이마칭 → SV_Target0 = (연기가 카메라 쪽으로 산란한 빛, 투과율)
+//                                                SV_Target1 = (연막이 시작·끝나는 거리) 9주차: 파티클이 연막 뒤에 있으면 가린다
 //   PS (SMOKE_COMPOSITE): 전체 해상도. 깊이가 비슷한 절반 해상도 텍셀만 섞어 올린다 → HDR RT 에
 //                         블렌드 ONE / SRC_ALPHA: 결과 = 산란광 + 씬 x 투과율
 // 밀도 = 플러드 필 순위(복셀) 로 퍼지는 모양 → 노이즈로 위치 흔들기·가장자리 깎기 → 포탄 구멍
@@ -188,8 +189,17 @@ float SunShadow(float3 p)
     return CalcShadowCSMPoint(p);       // 8주차 CSM: 뷰 깊이로 캐스케이드를 골라 한 번 비교 (그림자맵 밖 = 빛 받음)
 }
 
-float4 PS(VertexOut pin) : SV_Target
+struct SmokeOut
 {
+    float4 Color : SV_Target0;   // (산란광, 투과율)
+    float2 Range : SV_Target1;   // 9주차: 이 광선에서 연막이 처음 보이는 거리, 마지막으로 빛을 줄인 거리 (m). 연막 없으면 (0, 0)
+};
+
+SmokeOut PS(VertexOut pin)
+{
+    SmokeOut o;
+    o.Color = float4(0.f, 0.f, 0.f, 1.f);
+    o.Range = float2(0.f, 0.f);
     // 이 절반 해상도 픽셀이 대표하는 전체 해상도 픽셀 (합성 패스도 같은 픽셀 깊이로 비교한다)
     const int2 px = int2(pin.PosH.xy);
     const int2 full = min(px * 2, int2(gRenderTargetSize) - 1);
@@ -207,7 +217,7 @@ float4 PS(VertexOut pin) : SV_Target
     seg.x = max(seg.x, 0.f);
     seg.y = min(seg.y, sceneDist);       // 땅·탱크 뒤로는 안 걷는다
     if (seg.x >= seg.y)
-        return float4(0.f, 0.f, 0.f, 1.f);
+        return o;
 
     const float segLen = seg.y - seg.x;
     const float dt = max(segLen / 72.f, 0.2f);
@@ -221,6 +231,7 @@ float4 PS(VertexOut pin) : SV_Target
 
     float T = 1.f;
     float3 scattered = 0.f;
+    float front = -1.f, back = 0.f;
     [loop] for (int i = 0; i < 128 && t < seg.y; ++i)
     {
         const float3 p = ro + rd * t;
@@ -254,6 +265,12 @@ float4 PS(VertexOut pin) : SV_Target
             const float stepT = exp(-sigmaT * dt);
             scattered += T * gSmokeAlbedo * light * (1.f - stepT);
             T *= stepT;
+            if (1.f - stepT > 0.004f)       // 눈에 띄게 빛을 줄인 걸음만 앞·뒤 거리로
+            {
+                if (front < 0.f)
+                    front = t;
+                back = t + dt;
+            }
             if (T < 0.01f)
             {
                 T = 0.f;
@@ -262,7 +279,10 @@ float4 PS(VertexOut pin) : SV_Target
         }
         t += dt;
     }
-    return float4(scattered, T);
+    o.Color = float4(scattered, T);
+    if (front >= 0.f)
+        o.Range = float2(front, max(back, front + 0.1f));
+    return o;
 }
 
 #else   // SMOKE_COMPOSITE

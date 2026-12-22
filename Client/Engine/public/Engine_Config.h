@@ -124,6 +124,7 @@
 #define HIZ_MAX_MIPS            12      // 8주차 Hi-Z 단계 수 상한 (단계 0 = 화면 절반. 4K 까지 1x1 에 닿는다)
 #define SRV_SLOT_HIZ            52      // 8주차 Hi-Z 단계 i: 52 + i*2 SRV, 53 + i*2 UAV → 52 ~ 75
 #define SRV_SLOT_HIZ_ALL        76      // 8주차 Hi-Z 전체 단계 SRV (컬링 CS t1)
+#define SRV_SLOT_SMOKE_DEPTH    77      // 9주차 연막 앞·뒤 거리 (절반 해상도 R16G16F). 파티클이 연막 뒤에 있으면 연막 투과율만큼 가린다
 
 #define TRACK_MAP_SIZE          3072    // 바퀴 자국 맵 한 변 텍셀 (풀 눌림 맵과 같은 600m 를 덮는다 → 약 0.2m 텍셀)
 #define TRACK_MAP_FORMAT        DXGI_FORMAT_R16G16B16A16_FLOAT    // x 진하기, yz 탱크 진행 방향, w 찍은 시각(초)
@@ -140,7 +141,7 @@
 #define MAX_SMOKE_CARVERS       16          // 연막을 헤치는 것 (탱크) 최대 수
 #define SMOKE_CARVE_DIV         2           // 파임 격자 = 복셀 격자 / 2 (1m 칸, 40 x 20 x 40)
 
-#define RTV_ENGINE_RESERVED     8
+#define RTV_ENGINE_RESERVED     9       // 9주차 연막 거리 RT 로 8 → 9
 
 // 엔진 전용 RTV 칸 번호 (0 ~ RTV_ENGINE_RESERVED-1, 백버퍼 뒤 위치)
 #define RTV_SLOT_HDR            0
@@ -148,6 +149,7 @@
 #define RTV_SLOT_BLOOM_B        2
 #define RTV_SLOT_GBUFFER0       3       // G-Buffer 4장 = 3,4,5,6
 #define RTV_SLOT_SMOKE          7       // 7주차 연막 레이마칭 결과 (절반 해상도)
+#define RTV_SLOT_SMOKE_DEPTH    8       // 9주차 연막 앞·뒤 거리 (레이마칭 두 번째 출력)
 
 // Bloom bright pass 임계값 기본값. 실행 중 위/아래 화살표로 조절, B 키로 bright pass 결과 보기 (CRenderer)
 // 2주차: 씬 조명이 거의 0~1 범위라 0.8 로 낮춰 뒀다 (그래도 남는 게 거의 없었음)
@@ -202,6 +204,7 @@
 // P 키 테스트 조명이 최대 1024 개라 포 발사 조명까지 담으려면 여유가 조금 있어야 한다
 #define MAX_POINT_LIGHTS        1100
 #define MAX_DEBUG_LINE_VERTICES 16384   // 8주차 디버그 선 (정점 2개 = 선 하나). 넘치면 뒤는 버린다
+#define MAX_PARTICLES           4096    // 9주차 전투 이펙트 파티클 (폭발 하나 약 170개, 발사 하나 약 40개). 넘치면 새로 낸 것을 버린다
 
 // HDR 씬 렌더타겟 포맷. 1.0을 넘는 밝기를 그대로 담아 Bloom bright pass가 골라낼 수 있게 한다
 #define HDR_FORMAT              DXGI_FORMAT_R16G16B16A16_FLOAT
