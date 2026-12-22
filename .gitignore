@@ -439,3 +439,6 @@ _AssetSources/
 # ================================================================
 !Client/MainApp/bin/Models/**/*.dds
 !Client/MainApp/bin/Models/**/*.png
+
+# README / docs images
+!docs/media/*.jpg
