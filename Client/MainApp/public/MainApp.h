@@ -42,6 +42,7 @@ private:
 	void Calc_WindowedSize(int* pOutWidth, int* pOutHeight) const;
 
 public:
+	static float Clamp_PhysicsDelta(float dt);	// 12/22 긴 프레임에서 PhysX 한 스텝이 너무 커져 탱크가 지형을 뚫던 문제
 	void Update(const CTimer* Timer);
 	void Late_Update(const CTimer* Timer);
 

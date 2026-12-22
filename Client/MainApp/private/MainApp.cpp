@@ -485,6 +485,25 @@ HRESULT CMainApp::Initialize(HINSTANCE g_hInstance)
 	return S_OK;
 }
 
+// 12/22 시작하자마자 탱크가 지형 밑으로 떨어지던 문제.
+// 물리 한 스텝에 프레임 시간을 그대로 넘겼는데, 첫 몇 프레임은 정적 오브젝트(풀숲·나무 약 95만 개) 정렬·업로드 때문에
+// 한 프레임이 몇 초씩 걸린다 → PhysX 가 몇 초를 한 번에 적분해, 공중(y = 40)에서 떨어지던 탱크가 한 스텝에
+// 수십 m 를 움직여 지형(heightfield)을 통과했다. heightfield 는 두께가 없어서 한 스텝에 건너뛰면 충돌을 못 잡는다.
+// → 물리 한 스텝은 최대 1/30초. 긴 프레임에서는 물리가 실제 시간보다 느리게 가지만(잠깐 슬로 모션) 뚫리지 않는다
+static const float PHYSICS_MAX_STEP = 1.f / 30.f;
+
+float CMainApp::Clamp_PhysicsDelta(float dt)
+{
+	if (dt <= PHYSICS_MAX_STEP)
+		return dt;
+#if defined(DEBUG) | defined(_DEBUG)
+	char msg[128];
+	sprintf_s(msg, "[Physics] long frame %.3f s -> step clamped to %.3f s\n", dt, PHYSICS_MAX_STEP);
+	OutputDebugStringA(msg);
+#endif
+	return PHYSICS_MAX_STEP;
+}
+
 int CMainApp::Run()
 {
 	MSG msg = { 0 };
@@ -518,7 +537,7 @@ int CMainApp::Run()
 				//CStateMgr::Set_GameMode((GameMode)(((int)CStateMgr::Get_GameMode()+1)%3));
 
 				Update(m_Timer);
-				m_PhysicsEngine->CMyPhysicsEngine::Update_PhysX(m_Timer->DeltaTime());
+				m_PhysicsEngine->CMyPhysicsEngine::Update_PhysX(Clamp_PhysicsDelta(m_Timer->DeltaTime()));
 				Late_Update(m_Timer);
 				UpdateFMODListener();
 				FMOD_Manager::Get_Instance()->Update();
