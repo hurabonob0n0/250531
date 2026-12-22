@@ -38,15 +38,6 @@ void CGraphic_Dev::Initialize(WindowInfo windowInfo)
 {
 #if defined(DEBUG) | defined(_DEBUG)
     // D3D12 디버그 레이어를 활성화 합니다.
-    // [수정 전] 성공 시 Release를 두 번 호출(이중 Release), 실패 시 초기화 안 된 포인터에 Release
-    //{
-    //    ID3D12Debug* debugController;
-    //    if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
-    //        debugController->EnableDebugLayer();  // 디버그 레이어 활성화
-    //        debugController->Release();
-    //    }
-    //    if (debugController != nullptr) debugController->Release();
-    //} // 메모리 누수 디버깅 체크용 코드
     {
         Microsoft::WRL::ComPtr<ID3D12Debug> debugController;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController))))

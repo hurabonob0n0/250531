@@ -8,12 +8,6 @@ CGameInstance::CGameInstance() : m_Graphic_Dev(CGraphic_Dev::Get_Instance()),m_F
 
 void CGameInstance::Initialize(WindowInfo& windowInfo, CRawInput* pRawInput)
 {
-	//ID3D12Debug* debugController;
-	//D3D12GetDebugInterface(IID_PPV_ARGS(&debugController));
-	//debugController->EnableDebugLayer();
-
-
-
 	//InputDev
 	m_Input_Dev = pRawInput;
 	Safe_AddRef(m_Input_Dev);
@@ -668,7 +662,6 @@ void CGameInstance::Draw()
 
 void CGameInstance::Free()
 {
-	//CGameInstance::Release();
 }
 
 /*  궤도 리그(링크 경로 + 정점별 경로 위치)를 GPU 버퍼 하나로 올린다. 모든 탱크가 같이 쓴다.
