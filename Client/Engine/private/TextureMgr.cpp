@@ -1,14 +1,12 @@
-
-
-#include "TextureMgr.h"
+ï»¿#include "TextureMgr.h"
 #include "GameInstance.h"
 
 IMPLEMENT_SINGLETON(CTextureMgr);
 
-// ÅØ½ºÃ³ ÀÎµ¦½º = m_Textures ÀÇ À§Ä¡. 0¹øÀº ºĞÈ« ±âº» ÅØ½ºÃ³¶ó ½ÇÁ¦ ÅØ½ºÃ³´Â ¿¹ÀüÃ³·³ 1¹øºÎÅÍ´Ù.
-// Èü Ä­ = SRV_ENGINE_RESERVED + ÅØ½ºÃ³ ÀÎµ¦½º (Engine_Config.h)
+// í…ìŠ¤ì²˜ ì¸ë±ìŠ¤ = m_Textures ì˜ ìœ„ì¹˜. 0ë²ˆì€ ë¶„í™ ê¸°ë³¸ í…ìŠ¤ì²˜ë¼ ì‹¤ì œ í…ìŠ¤ì²˜ëŠ” ì˜ˆì „ì²˜ëŸ¼ 1ë²ˆë¶€í„°ë‹¤.
+// í™ ì¹¸ = SRV_ENGINE_RESERVED + í…ìŠ¤ì²˜ ì¸ë±ìŠ¤ (Engine_Config.h)
 
-// ³»ºÎ¿ë. µî·Ï ¿©ºÎ¸¦ Á¤È®È÷ ¾Ë¾Æ¾ß ÇÒ ¶§ ¾´´Ù (0¹ø ºĞÈ«°ú "¾øÀ½"À» ±¸ºĞ)
+// ë‚´ë¶€ìš©. ë“±ë¡ ì—¬ë¶€ë¥¼ ì •í™•íˆ ì•Œì•„ì•¼ í•  ë•Œ ì“´ë‹¤ (0ë²ˆ ë¶„í™ê³¼ "ì—†ìŒ"ì„ êµ¬ë¶„)
 _int CTextureMgr::Find_Index(const string& texname) const
 {
 	for (size_t i = 0; i < m_Textures.size(); ++i)
@@ -19,24 +17,24 @@ _int CTextureMgr::Find_Index(const string& texname) const
 	return -1;
 }
 
-// ÀÌ¸§À¸·Î µî·ÏµÈ ÅØ½ºÃ³¸¦ Ã£´Â´Ù. ¾øÀ¸¸é 0 (ºĞÈ« ±âº» ÅØ½ºÃ³) ¡æ È­¸é¿¡¼­ ¹Ù·Î ´«¿¡ ¶è´Ù
+// ì´ë¦„ìœ¼ë¡œ ë“±ë¡ëœ í…ìŠ¤ì²˜ë¥¼ ì°¾ëŠ”ë‹¤. ì—†ìœ¼ë©´ 0 (ë¶„í™ ê¸°ë³¸ í…ìŠ¤ì²˜) â†’ í™”ë©´ì—ì„œ ë°”ë¡œ ëˆˆì— ëˆë‹¤
 _uint CTextureMgr::Find_Texture(const string& texname) const
 {
 	_int index = Find_Index(texname);
 	return index < 0 ? 0 : static_cast<_uint>(index);
 }
 
-// ºĞÈ« ±âº» ÅØ½ºÃ³¸¦ ÅØ½ºÃ³ ÀÎµ¦½º 0¹ø(Èü SRV_ENGINE_RESERVED Ä­)¿¡ µî·ÏÇÑ´Ù.
-// Make_DescriptorHeap Á÷ÈÄ, ´Ù¸¥ ÅØ½ºÃ³º¸´Ù ¸ÕÀú ÇÑ ¹ø¸¸ ºÎ¸¥´Ù. °æ·Î ±âÁØÀº ÀÛ¾÷ µğ·ºÅÍ¸® Client/MainApp/Default
+// ë¶„í™ ê¸°ë³¸ í…ìŠ¤ì²˜ë¥¼ í…ìŠ¤ì²˜ ì¸ë±ìŠ¤ 0ë²ˆ(í™ SRV_ENGINE_RESERVED ì¹¸)ì— ë“±ë¡í•œë‹¤.
+// Make_DescriptorHeap ì§í›„, ë‹¤ë¥¸ í…ìŠ¤ì²˜ë³´ë‹¤ ë¨¼ì € í•œ ë²ˆë§Œ ë¶€ë¥¸ë‹¤. ê²½ë¡œ ê¸°ì¤€ì€ ì‘ì—… ë””ë ‰í„°ë¦¬ Client/MainApp/Default
 void CTextureMgr::Add_DefaultTexture()
 {
 	assert(m_Textures.empty());
 	Add_Texture("Engine_DefaultPink", L"../bin/Models/Default/DefaultPink.dds");
-	// ºĞÈ« ·Îµå¿¡ ½ÇÆĞÇÏ¸é Ã¹ ½ÇÁ¦ ÅØ½ºÃ³°¡ 0¹øÀÌ µÇ¾î ÀÎµ¦½º°¡ ÀüºÎ ÇÏ³ª¾¿ ¹Ğ¸°´Ù
+	// ë¶„í™ ë¡œë“œì— ì‹¤íŒ¨í•˜ë©´ ì²« ì‹¤ì œ í…ìŠ¤ì²˜ê°€ 0ë²ˆì´ ë˜ì–´ ì¸ë±ìŠ¤ê°€ ì „ë¶€ í•˜ë‚˜ì”© ë°€ë¦°ë‹¤
 	assert(m_Textures.size() == 1 && "DefaultPink.dds load failed");
 }
 
-// ÆÄÀÏ °æ·Î¸¦ ¹Ş´Â ¹öÀü. ÀÌ¹Ì µî·ÏµÈ ÀÌ¸§ÀÌ¸é ÆÄÀÏÀ» ÀĞÁö ¾Ê°í ÀÎµ¦½º¸¸ µ¹·ÁÁØ´Ù
+// íŒŒì¼ ê²½ë¡œë¥¼ ë°›ëŠ” ë²„ì „. ì´ë¯¸ ë“±ë¡ëœ ì´ë¦„ì´ë©´ íŒŒì¼ì„ ì½ì§€ ì•Šê³  ì¸ë±ìŠ¤ë§Œ ëŒë ¤ì¤€ë‹¤
 _uint CTextureMgr::Add_Texture(const string& texname, const wchar_t* Filename, TEXTURETYPE TT)
 {
 	_int existing = Find_Index(texname);
@@ -48,14 +46,7 @@ _uint CTextureMgr::Add_Texture(const string& texname, const wchar_t* Filename, T
 
 _uint CTextureMgr::Add_Texture(string texname, CTexture* texInstance, TEXTURETYPE TT)
 {
-	// [¼öÁ¤ Àü] °°Àº ÀÌ¸§ÀÌ ÀÖÀ¸¸é ÀÎµ¦½º¸¸ ¹İÈ¯ÇÏ°í texInstance¸¦ ÇØÁ¦ÇÏÁö ¾ÊÀ½ ¡æ CTexture¿Í GPU ÅØ½ºÃ³ ´©¼ö
-	//// vector¸¦ ¼øÈ¸ÇÏ¿© ÀÌ¸§ÀÌ °°Àº ÅØ½ºÃ³°¡ ÀÖ´ÂÁö È®ÀÎ
-	//for (size_t i = 0; i < m_Textures.size(); ++i)
-	//{
-	//	if (m_Textures[i].first == texname)
-	//		return i + 1; // ±âÁ¸Ã³·³ 1-based index ¹İÈ¯
-	//}
-	// Find_Texture ´Â "¾øÀ½"µµ 0(ºĞÈ«)À¸·Î µ¹·ÁÁÖ¹Ç·Î µî·Ï ¿©ºÎ´Â Find_Index ·Î º»´Ù
+	// Find_Texture ëŠ” "ì—†ìŒ"ë„ 0(ë¶„í™)ìœ¼ë¡œ ëŒë ¤ì£¼ë¯€ë¡œ ë“±ë¡ ì—¬ë¶€ëŠ” Find_Index ë¡œ ë³¸ë‹¤
 	_int existing = Find_Index(texname);
 	if (existing >= 0)
 	{
@@ -63,15 +54,15 @@ _uint CTextureMgr::Add_Texture(string texname, CTexture* texInstance, TEXTURETYP
 		return static_cast<_uint>(existing);
 	}
 
-	// ÆÄÀÏ ·Îµå ½ÇÆĞ (CTexture::Create ´Â ½ÇÆĞÇØµµ °´Ã¼¸¦ µ¹·ÁÁÖ°í ¸®¼Ò½º¸¸ nullptr) ¡æ ºĞÈ« ±âº» ÅØ½ºÃ³·Î ´ë½ÅÇÑ´Ù
-	// ¿¹Àü¿¡´Â ¿©±â¼­ Get_Texture()->GetDesc() °¡ nullptr Á¢±ÙÀ¸·Î Å©·¡½ÃÇß´Ù
+	// íŒŒì¼ ë¡œë“œ ì‹¤íŒ¨ (CTexture::Create ëŠ” ì‹¤íŒ¨í•´ë„ ê°ì²´ë¥¼ ëŒë ¤ì£¼ê³  ë¦¬ì†ŒìŠ¤ë§Œ nullptr) â†’ ë¶„í™ ê¸°ë³¸ í…ìŠ¤ì²˜ë¡œ ëŒ€ì‹ í•œë‹¤
+	// ì˜ˆì „ì—ëŠ” ì—¬ê¸°ì„œ Get_Texture()->GetDesc() ê°€ nullptr ì ‘ê·¼ìœ¼ë¡œ í¬ë˜ì‹œí–ˆë‹¤
 	if (nullptr == texInstance || nullptr == texInstance->Get_Texture())
 	{
 		Safe_Release(texInstance);
 		return 0;
 	}
 
-	// ÅØ½ºÃ³ ±¸°£ÀÌ ²Ë Ã¡À¸¸é (¼ÎÀÌ´õ gTextureMaps ¹è¿­ Å©±â = MAX_TEXTURE_COUNT)
+	// í…ìŠ¤ì²˜ êµ¬ê°„ì´ ê½‰ ì°¼ìœ¼ë©´ (ì…°ì´ë” gTextureMaps ë°°ì—´ í¬ê¸° = MAX_TEXTURE_COUNT)
 	if (m_Textures.size() >= MAX_TEXTURE_COUNT)
 	{
 		assert(!"TextureMgr: MAX_TEXTURE_COUNT exceeded");
@@ -79,13 +70,13 @@ _uint CTextureMgr::Add_Texture(string texname, CTexture* texInstance, TEXTURETYP
 		return 0;
 	}
 
-	// Á¸ÀçÇÏÁö ¾ÊÀ¸¸é »õ·Î Ãß°¡
+	// ì¡´ì¬í•˜ì§€ ì•Šìœ¼ë©´ ìƒˆë¡œ ì¶”ê°€
 	m_Textures.push_back({ texname, texInstance });
 
-	// »õ ÅØ½ºÃ³ ÀÎµ¦½º = vector À§Ä¡ (0¹øÀº ºĞÈ«ÀÌ¶ó ½ÇÁ¦ ÅØ½ºÃ³´Â 1¹øºÎÅÍ)
+	// ìƒˆ í…ìŠ¤ì²˜ ì¸ë±ìŠ¤ = vector ìœ„ì¹˜ (0ë²ˆì€ ë¶„í™ì´ë¼ ì‹¤ì œ í…ìŠ¤ì²˜ëŠ” 1ë²ˆë¶€í„°)
 	_uint newIndex = static_cast<_uint>(m_Textures.size() - 1);
 
-	// Èü Ä­ = ¿£Áø ¿¹¾à ±¸°£ µÚ + ÅØ½ºÃ³ ÀÎµ¦½º
+	// í™ ì¹¸ = ì—”ì§„ ì˜ˆì•½ êµ¬ê°„ ë’¤ + í…ìŠ¤ì²˜ ì¸ë±ìŠ¤
 	hDescriptor = srvDescriptorHeap->GetCPUDescriptorHandleForHeapStart();
 	hDescriptor.Offset(SRV_ENGINE_RESERVED + newIndex, CGameInstance::Get_Instance()->Get_CBVUAVSRVHeapSize());
 
@@ -123,7 +114,7 @@ _uint CTextureMgr::Add_Texture(string texname, CTexture* texInstance, TEXTURETYP
 
 void CTextureMgr::Add_ShadowMap(ID3D12Resource** Resource)
 {
-	// ¿£Áø ¿¹¾à ±¸°£ÀÇ ±×¸²ÀÚ¸Ê Ä­ (Engine_Config.h SRV_SLOT_SHADOWMAP)
+	// ì—”ì§„ ì˜ˆì•½ êµ¬ê°„ì˜ ê·¸ë¦¼ìë§µ ì¹¸ (Engine_Config.h SRV_SLOT_SHADOWMAP)
 	hDescriptor = Get_EngineSrvCpuHandle(SRV_SLOT_SHADOWMAP);
 
 	D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
@@ -139,13 +130,13 @@ void CTextureMgr::Add_ShadowMap(ID3D12Resource** Resource)
 
 ID3D12Resource* CTextureMgr::Get_Texture(string texname)
 {
-	// vector¸¦ ¼øÈ¸ÇÏ¿© ÀÌ¸§À¸·Î ÅØ½ºÃ³ °Ë»ö
+	// vectorë¥¼ ìˆœíšŒí•˜ì—¬ ì´ë¦„ìœ¼ë¡œ í…ìŠ¤ì²˜ ê²€ìƒ‰
 	for (const auto& pair : m_Textures)
 	{
 		if (pair.first == texname)
 			return pair.second->Get_Texture();
 	}
-	return nullptr; // Ã£Áö ¸øÇÏ¸é nullptr ¹İÈ¯
+	return nullptr; // ì°¾ì§€ ëª»í•˜ë©´ nullptr ë°˜í™˜
 }
 
 CD3DX12_CPU_DESCRIPTOR_HANDLE CTextureMgr::Get_EngineSrvCpuHandle(_uint slot) const
@@ -177,7 +168,7 @@ CD3DX12_GPU_DESCRIPTOR_HANDLE CTextureMgr::Get_TextureGpuHandle(_uint texIndex) 
 
 void CTextureMgr::Make_DescriptorHeap()
 {
-	// ¿£Áø ¿¹¾à ±¸°£(16) + ÅØ½ºÃ³ ±¸°£(500). slot 5 Å×ÀÌºíÀÌ 16Ä­ µÚ¿¡¼­ 500Ä­À» ÀâÀ¸¹Ç·Î Èüµµ 516Ä­ÀÌ¾î¾ß ÇÑ´Ù
+	// ì—”ì§„ ì˜ˆì•½ êµ¬ê°„(SRV_ENGINE_RESERVED) + í…ìŠ¤ì²˜ êµ¬ê°„(MAX_TEXTURE_COUNT). í…ìŠ¤ì²˜ í…Œì´ë¸”(slot 5)ì´ ì˜ˆì•½ êµ¬ê°„ ë°”ë¡œ ë’¤ì—ì„œ MAX_TEXTURE_COUNT ì¹¸ì„ ì¡ìœ¼ë¯€ë¡œ í™ë„ ë‘˜ì„ ë”í•œ í¬ê¸°ì—¬ì•¼ í•œë‹¤
 	D3D12_DESCRIPTOR_HEAP_DESC srvHeapDesc = {};
 	srvHeapDesc.NumDescriptors = SRV_HEAP_SIZE;
 	srvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -189,7 +180,6 @@ void CTextureMgr::Make_DescriptorHeap()
 
 void CTextureMgr::Set_DescriptorHeap()
 {
-	// (±âÁ¸ ÄÚµå¿Í µ¿ÀÏ)
 	ID3D12DescriptorHeap* descriptorHeaps[] = { srvDescriptorHeap };
 	GETCOMMANDLIST->SetDescriptorHeaps(_countof(descriptorHeaps), descriptorHeaps);
 }
