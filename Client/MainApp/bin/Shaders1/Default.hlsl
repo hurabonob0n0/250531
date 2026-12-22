@@ -257,8 +257,10 @@ float3 ObjectAlbedoTint(float3 posW, uint objType, uint team, out bool isBorderL
         float radius = 300.f;
         if (dist >= radius - 5.f && dist <= radius)
             isBorderLine = true;
-        if (dist < radius - 5.f)
-            tint *= float3(0.85f, 0.95f, 1.5f);  // play area: bluish (was b * 1.2, too faint on sand)
+        // 12/22 사막 지형: 예전에는 작전 구역 안쪽을 파랗게(r x0.85, b x1.5) 했는데 모래색이 회청색으로 죽었다
+        // → 안쪽은 지형 색 그대로, 바깥쪽을 조금 어둡고 덜 붉게 해서 구역 구분은 남긴다 (경계선은 그대로 파랑)
+        if (dist > radius)
+            tint *= float3(0.78f, 0.74f, 0.72f);
     }
 
     // Team colors: boosting one channel alone (r * 1.5) barely showed on the sand-colored tank,
@@ -271,6 +273,51 @@ float3 ObjectAlbedoTint(float3 posW, uint objType, uint team, out bool isBorderL
         tint *= 0.65f;                  // was litColor.rgb -= 0.1
 
     return tint;
+}
+
+//---------------------------------------------------------------------------------------
+// 12/22 사막 지형. 지형 텍스처(4096² BC7)는 어두운 회갈색이라 셰이더에서 색을 바꾼다:
+//   무늬 = 텍스처 휘도 / 텍스처 평균 휘도(마지막 1x1 밉) → 텍스처의 밝고 어두운 결만 남는다
+//   색   = 월드 위치 값 노이즈로 밝은 모래 · 황금 모래 · 붉은 황토 · 마른 흙을 수십 m 덩어리로 섞고,
+//          작은 얼룩을 더하고, 경사가 급한 곳은 붉은 바위색 (뒤의 산과 같은 계열)
+// 팔레트는 화면에서 고른 sRGB 값 → 선형으로 바꿔 쓴다 (선형 워크플로우)
+//---------------------------------------------------------------------------------------
+float TerrainHash(float2 p)
+{
+    return frac(sin(dot(p, float2(127.1f, 311.7f))) * 43758.5453f);
+}
+
+float TerrainNoise(float2 p)
+{
+    const float2 i = floor(p);
+    float2 f = p - i;
+    f = f * f * (3.f - 2.f * f);
+    return lerp(lerp(TerrainHash(i), TerrainHash(i + float2(1.f, 0.f)), f.x),
+                lerp(TerrainHash(i + float2(0.f, 1.f)), TerrainHash(i + float2(1.f, 1.f)), f.x), f.y);
+}
+
+float3 DesertAlbedo(float3 posW, float3 normalW, float3 texLinear, float3 texAvgLinear)
+{
+    const float3 lumW = float3(0.2126f, 0.7152f, 0.0722f);
+    float detail = dot(texLinear, lumW) / max(dot(texAvgLinear, lumW), 1e-3f);
+    detail = lerp(1.f, clamp(detail, 0.5f, 1.6f), 0.75f);
+
+    const float n1 = TerrainNoise(posW.xz / 60.f) * 0.7f + TerrainNoise(posW.xz / 21.f + 13.1f) * 0.3f;
+    const float n2 = TerrainNoise(posW.xz / 37.f + 71.3f);
+    const float n3 = TerrainNoise(posW.xz / 3.5f + 5.7f);
+
+    const float3 paleSand   = float3(0.86f, 0.72f, 0.52f);
+    const float3 goldenSand = float3(0.84f, 0.65f, 0.42f);
+    const float3 ochre      = float3(0.80f, 0.57f, 0.38f);
+    const float3 dryDirt    = float3(0.66f, 0.54f, 0.42f);
+    const float3 rock       = float3(0.70f, 0.50f, 0.38f);
+
+    float3 c = lerp(paleSand, goldenSand, smoothstep(0.25f, 0.6f, n1));
+    c = lerp(c, ochre,   smoothstep(0.55f, 0.8f, n2) * 0.7f);
+    c = lerp(c, dryDirt, smoothstep(0.35f, 0.15f, n2) * 0.55f);
+    c *= 0.9f + 0.2f * n3;
+    c = lerp(c, rock, smoothstep(0.18f, 0.45f, 1.f - saturate(normalW.y)));
+    return SRGBToLinear(c) * detail;
 }
 
 //---------------------------------------------------------------------------------------
@@ -321,6 +368,11 @@ GBufferOut PS(VertexOut pin)
 #endif
 
     pin.NormalW = normalize(pin.NormalW);
+    if (pin.ObjInfo.y == 1)     // 12/22 사막 지형
+    {
+        const float3 texAvg = SRGBToLinear(gTextureMaps[matData.DiffuseMapIndex].SampleLevel(gsamLinearWrap, pin.TexC, 16.f).rgb);
+        diffuseAlbedo.rgb = DesertAlbedo(pin.PosW, pin.NormalW, SRGBToLinear(diffuseTex.rgb), texAvg);
+    }
 	float4 normalMapSample = gTextureMaps[matData.NormalMapIndex].Sample(gsamAnisotropicWrap, pin.TexC);
 	float3 bumpedNormalW = NormalSampleToWorldSpace(normalMapSample.rgb, pin.NormalW, pin.TangentW);
 
@@ -357,6 +409,11 @@ float4 PS(VertexOut pin) : SV_Target
     // Dynamically look up the texture in the array.
     float4 diffuseTex = gTextureMaps[diffuseMapIndex].Sample(gsamAnisotropicWrap, pin.TexC);
     diffuseAlbedo *= float4(SRGBToLinear(diffuseTex.rgb), diffuseTex.a);	// sRGB texture -> linear
+    if (pin.ObjInfo.y == 1)     // 12/22 사막 지형
+    {
+        const float3 texAvg = SRGBToLinear(gTextureMaps[diffuseMapIndex].SampleLevel(gsamLinearWrap, pin.TexC, 16.f).rgb);
+        diffuseAlbedo.rgb = DesertAlbedo(pin.PosW, normalize(pin.NormalW), SRGBToLinear(diffuseTex.rgb), texAvg);
+    }
 
     bool isBorderLine;
     diffuseAlbedo.rgb *= ObjectAlbedoTint(pin.PosW, pin.ObjInfo.y, pin.ObjInfo.z, isBorderLine);   // team / play area tint (linear, multiplicative)
