@@ -195,6 +195,9 @@
     <ClInclude Include="..\public\Renderer.h">
       <Filter>02.Utilities\00.Component\02.Renderer</Filter>
     </ClInclude>
+    <ClInclude Include="..\private\Renderer_Internal.h">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClInclude>
     <ClInclude Include="..\public\SmokeFloodFill.h">
       <Filter>02.Utilities\00.Component\02.Renderer</Filter>
     </ClInclude>
@@ -348,6 +351,36 @@
       <Filter>03.GameObject\00.RenderObject</Filter>
     </ClCompile>
     <ClCompile Include="..\private\Renderer.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Renderer_GpuDriven.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Renderer_HiZ.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Renderer_Lighting.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Renderer_PostProcess.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Renderer_Ssao.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Renderer_Environment.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Renderer_Smoke.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Renderer_Particles.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Renderer_Profile.cpp">
+      <Filter>02.Utilities\00.Component\02.Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="..\private\Renderer_Debug.cpp">
       <Filter>02.Utilities\00.Component\02.Renderer</Filter>
     </ClCompile>
     <ClCompile Include="..\private\SmokeFloodFill.cpp">
